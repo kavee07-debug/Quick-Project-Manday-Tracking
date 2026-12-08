@@ -65,6 +65,18 @@
     cursor: help;
   }
 
+  // Job from 10/2026 on without a Billing estimate yet (red marker next to the code).
+  &__nobilling {
+    margin-left: var(--space-2);
+    padding: 0 var(--space-1);
+    border-radius: var(--radius-sm);
+    background: var(--color-danger);
+    color: var(--color-primary-contrast);
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-bold);
+    cursor: help;
+  }
+
   // Training date appended to the project name (purple), shown when Type = Training.
   &__training {
     color: var(--color-purple);

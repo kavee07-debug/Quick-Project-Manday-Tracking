@@ -99,6 +99,16 @@ export interface MandayEntry {
   billingManday?: number | null;
 }
 
+// Auto Billing estimate (POST /projects/{id}/billing-estimate)
+export interface ProjectBillingEstimateRow {
+  mandayEntryId: number; taskName: string; resourceName?: string | null; manday: number;
+  current?: number | null; next?: number | null;
+}
+export interface ProjectBillingEstimate {
+  year: number; rate: number; revenue: number; totalBilling: number; totalManday: number; applied: boolean;
+  rows: ProjectBillingEstimateRow[];
+}
+
 export type MandayUpsert = Pick<
   MandayEntry,
   'entryType' | 'resourceId' | 'manday' | 'entryDate' | 'startDate' | 'endDate' | 'note' | 'billingManday'
@@ -566,6 +576,10 @@ export interface BillingLine {
 }
 export interface BillingOtherResult { quantity?: number | null; note?: string | null; }
 export interface BillingBulkAllocateResult { updated: number; skipped: number; }
+// Auto Allocate by the Billing estimate (POST /billing/lines/allocate-estimate)
+export interface BillingEstimateShare { resourceId?: number | null; name: string; estimate: number; quantity: number; }
+export interface BillingEstimatePlanLine { lineId: number; basis?: string | null; skip?: string | null; shares: BillingEstimateShare[]; }
+export interface BillingEstimateAllocateResult { updated: number; skipped: number; lines: BillingEstimatePlanLine[]; }
 export interface BillingLockResult { updated: number; skipped: number; }
 /** One year's billing manday rate (baht per manday). */
 export interface BillingRate {

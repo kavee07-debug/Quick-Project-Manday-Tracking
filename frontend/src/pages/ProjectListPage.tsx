@@ -67,6 +67,17 @@ function sortValue(p: Project, key: SortKey): string | number | null {
   }
 }
 
+/**
+ * Jobs opened from 10/2026 on must carry a Billing estimate. The code says when: SOJ + yy + mm
+ * (SOJ2610-… = Oct 2026). Older jobs, MA projects and codes that don't follow the pattern are exempt.
+ */
+const BILLING_ESTIMATE_FROM = 2610;   // yymm
+function needsBillingEstimate(p: Project): boolean {
+  if (p.type === 'MA' || p.totalBilling > 0) return false;
+  const m = /^SOJ(\d{2})(\d{2})/i.exec(p.code);
+  return m != null && Number(m[1] + m[2]) >= BILLING_ESTIMATE_FROM;
+}
+
 const PAGE_SIZES = [20, 30, 50, 100] as const;
 
 // Status → badge modifier class (mirrors StatusBadge), used for the summary/filter chips.
@@ -438,8 +449,16 @@ export default function ProjectListPage() {
                     {p.type === 'MA' ? (
                       <span className="badge badge--green" style={{ marginLeft: 'var(--space-2)' }}
                         title="โปรเจกต์ประเภท MA — ไม่กำหนด Budget/Adjust">MA</span>
-                    ) : p.code.toUpperCase().startsWith('SOJ') && p.totalBudget === 0 && p.totalAdjust === 0 && (
-                      <span className="projects__new" title="ยังไม่กำหนด Budget/Adjust — คลิกที่รหัสเพื่อไปกำหนด">🆕</span>
+                    ) : (
+                      <>
+                        {p.code.toUpperCase().startsWith('SOJ') && p.totalBudget === 0 && p.totalAdjust === 0 && (
+                          <span className="projects__new" title="ยังไม่กำหนด Budget/Adjust — คลิกที่รหัสเพื่อไปกำหนด">🆕</span>
+                        )}
+                        {needsBillingEstimate(p) && (
+                          <span className="projects__nobilling"
+                            title="ยังไม่ได้ประมาณการ Billing — เปิดโปรเจกต์ › Estimate & Actual › ⚡ Auto ประมาณการ Billing">฿!</span>
+                        )}
+                      </>
                     )}
                   </td>
                   <td>

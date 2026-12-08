@@ -93,6 +93,64 @@ public class ProjectsController(QtmDbContext db) : ControllerBase
             s.TaskId, s.TaskName, s.TotalBudget, s.TotalActual, s.TotalAdjust, s.Remaining)));
     }
 
+    /// <summary>
+    /// Auto Billing estimate: the project's Revenue ÷ the Billing Manday Rate of the year in its
+    /// code (SOJ26xx-… → 2026) gives the project's Billing Manday, which is split over every Budget
+    /// row of every task in proportion to the row's Manday (3 decimals; the rounding remainder goes
+    /// to the largest row). Replaces the Billing estimate on all of the project's Budget rows.
+    /// Apply = false only previews. Managers, like editing the Budget rows themselves.
+    /// </summary>
+    [HttpPost("{id:int}/billing-estimate")]
+    [Authorize(Roles = Roles.Managers)]
+    public async Task<ActionResult<ProjectBillingEstimateResult>> AutoBillingEstimate(int id, ProjectBillingEstimateRequest req)
+    {
+        var p = await db.Projects.FindAsync(id);
+        if (p is null) return NotFound();
+        if (p.Revenue is not decimal revenue || revenue <= 0)
+            return BadRequest(new { message = "โปรเจกต์นี้ยังไม่มี Revenue — กำหนด Revenue ก่อน" });
+
+        var m = System.Text.RegularExpressions.Regex.Match(p.Code, @"^[A-Za-z]+(\d{2})");
+        if (!m.Success)
+            return BadRequest(new { message = $"อ่านปีจากรหัส Job '{p.Code}' ไม่ได้ (ต้องเป็นรูปแบบ SOJ26…)" });
+        var year = 2000 + int.Parse(m.Groups[1].Value);
+        var rate = await db.BillingMandayRates.Where(r => r.Year == year).Select(r => (decimal?)r.Rate).FirstOrDefaultAsync();
+        if (rate is not decimal r0 || r0 <= 0)
+            return BadRequest(new { message = $"ยังไม่ได้กำหนด Billing Manday Rate ปี {year} — แจ้ง Admin ที่หน้า Billing Manday Rate" });
+
+        var rows = await db.MandayEntries.Include(e => e.Task).Include(e => e.Resource)
+            .Where(e => e.Task!.ProjectId == id && e.EntryType == "Budget")
+            .OrderBy(e => e.Task!.SortOrder).ThenBy(e => e.Task!.Name).ThenBy(e => e.MandayEntryId)
+            .ToListAsync();
+        var totalManday = rows.Sum(e => e.Manday);
+        if (totalManday <= 0)
+            return BadRequest(new { message = "ยังไม่มีรายการ Budget ที่มี Manday — ใส่ Budget ก่อน" });
+
+        var totalBilling = Math.Round(revenue / r0, 3, MidpointRounding.AwayFromZero);
+        var next = rows.ToDictionary(e => e.MandayEntryId,
+            e => Math.Round(totalBilling * e.Manday / totalManday, 3, MidpointRounding.AwayFromZero));
+        var remainder = totalBilling - next.Values.Sum();   // rounding leftover -> the largest row
+        if (remainder != 0)
+        {
+            var largest = rows.OrderByDescending(e => e.Manday).First().MandayEntryId;
+            next[largest] += remainder;
+        }
+
+        var result = rows.Select(e => new ProjectBillingEstimateRow(e.MandayEntryId, e.Task!.Name, e.Resource?.Name,
+            e.Manday, e.BillingManday, next[e.MandayEntryId] == 0 ? null : next[e.MandayEntryId])).ToArray();
+
+        if (req?.Apply == true)
+        {
+            var now = DateTime.UtcNow;
+            foreach (var e in rows)
+            {
+                e.BillingManday = next[e.MandayEntryId] == 0 ? null : next[e.MandayEntryId];
+                e.UpdatedAt = now;
+            }
+            await db.SaveChangesAsync();
+        }
+        return Ok(new ProjectBillingEstimateResult(year, r0, revenue, totalBilling, totalManday, req?.Apply == true, result));
+    }
+
     [HttpPost]
     [Authorize(Roles = Roles.Managers)]
     public async Task<ActionResult<ProjectDto>> Create(ProjectUpsert req)

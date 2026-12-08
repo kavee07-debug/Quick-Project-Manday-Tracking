@@ -291,6 +291,106 @@ public class BillingController(QtmDbContext db, ExcelService excel, D365BcClient
     }
 
     /// <summary>
+    /// Auto Allocate by the Billing estimate — splits each line's whole Billing Manday across the
+    /// people, in proportion to the Billing estimates on the Budget rows (Project Detail &gt; Estimate
+    /// &amp; Actual) of the same job (Project.Code = Job No.) and task (Task.Name = Project Task).
+    /// A task with no estimate falls back to the whole job's estimates. KPI resources get their
+    /// own cell; everyone else (non-KPI resources, rows without a resource) goes to Other, named in
+    /// its note. The line's allocation is replaced as a whole, so it ends up exactly complete;
+    /// shares are rounded to 3 decimals and the rounding remainder goes to the largest share.
+    /// Locked lines, years without a rate and lines with no estimate are skipped.
+    /// With Apply = false nothing is written: the screen shows the same plan as a preview.
+    /// </summary>
+    [HttpPost("lines/allocate-estimate")]
+    [Authorize(Roles = Roles.Admin)]
+    public async Task<ActionResult<BillingEstimateAllocateResult>> AllocateByEstimate(BillingEstimateAllocateRequest req)
+    {
+        var ids = (req?.Ids ?? []).Distinct().ToList();
+        if (ids.Count == 0) return BadRequest(new { message = "กรุณาเลือกรายการ" });
+
+        var byId = (await Live(confirmed: true).Where(l => ids.Contains(l.BillingInvoiceLineId)).ToListAsync())
+            .ToDictionary(l => l.BillingInvoiceLineId);
+        var rates = await RatesAsync();
+        var kpiIds = (await db.Resources.Where(r => r.IsBillingKpi).Select(r => r.ResourceId).ToListAsync()).ToHashSet();
+
+        // Every Billing estimate on the jobs involved: (job, task, resource, estimate).
+        var jobs = byId.Values.Where(l => l.ProjectNo != null).Select(l => l.ProjectNo!).Distinct().ToList();
+        var estimates = await (
+            from m in db.MandayEntries
+            join t in db.Tasks on m.TaskId equals t.TaskId
+            join p in db.Projects on t.ProjectId equals p.ProjectId
+            where jobs.Contains(p.Code) && m.EntryType == "Budget" && m.BillingManday != null && m.BillingManday > 0
+            select new { Job = p.Code, Task = t.Name, m.ResourceId, ResourceName = m.Resource != null ? m.Resource.Name : null,
+                Estimate = m.BillingManday!.Value }
+        ).ToListAsync();
+
+        var plan = new List<BillingEstimatePlanLine>();
+        foreach (var id in ids)
+        {
+            if (!byId.TryGetValue(id, out var line)) { plan.Add(new(id, null, "ไม่พบ / ยังไม่ Confirm", [])); continue; }
+            if (line.IsAllocLocked) { plan.Add(new(id, null, "Lock แล้ว", [])); continue; }
+            if (MandayOf(line.LineAmount, line.PostingDate, rates) is not decimal manday) { plan.Add(new(id, null, "ไม่มีเรทปีนี้", [])); continue; }
+            if (manday == 0) { plan.Add(new(id, null, "Billing Manday = 0", [])); continue; }
+
+            var ofJob = estimates.Where(e => string.Equals(e.Job, line.ProjectNo, StringComparison.OrdinalIgnoreCase)).ToList();
+            var ofTask = ofJob.Where(e => string.Equals(e.Task, line.ProjectTaskNo, StringComparison.OrdinalIgnoreCase)).ToList();
+            var (basis, source) = ofTask.Count > 0 ? ($"Task {line.ProjectTaskNo}", ofTask)
+                : ofJob.Count > 0 ? ("ทั้ง Job (Task นี้ไม่มีประมาณการ)", ofJob)
+                : (null, null);
+            if (source is null) { plan.Add(new(id, null, "ไม่มี Billing ประมาณการของ Job/Task นี้", [])); continue; }
+
+            // One share per KPI resource; everyone else together as Other.
+            var groups = source
+                .GroupBy(e => e.ResourceId is int r && kpiIds.Contains(r) ? e.ResourceId : null)
+                .Select(g => new
+                {
+                    ResourceId = g.Key,
+                    Name = g.Key is null
+                        ? "Other: " + string.Join(", ", g.Select(e => e.ResourceName ?? "ไม่ระบุ").Distinct())
+                        : g.First().ResourceName ?? $"#{g.Key}",
+                    Estimate = g.Sum(e => e.Estimate),
+                })
+                .OrderByDescending(g => g.Estimate)
+                .ToList();
+            var total = groups.Sum(g => g.Estimate);
+            var shares = groups
+                .Select(g => new BillingEstimateShare(g.ResourceId, g.Name, g.Estimate,
+                    Math.Round(manday * g.Estimate / total, 3, MidpointRounding.AwayFromZero)))
+                .ToList();
+            var remainder = manday - shares.Sum(s => s.Quantity);   // rounding leftover -> largest share
+            if (remainder != 0) shares[0] = shares[0] with { Quantity = shares[0].Quantity + remainder };
+            plan.Add(new(id, basis, null, [.. shares]));
+        }
+
+        var toApply = plan.Where(p => p.Skip is null).ToList();
+        if (req!.Apply && toApply.Count > 0)
+        {
+            var applyIds = toApply.Select(p => p.LineId).ToList();
+            var existing = await db.BillingAllocations.Where(a => applyIds.Contains(a.BillingInvoiceLineId)).ToListAsync();
+            db.BillingAllocations.RemoveRange(existing);
+            var now = DateTime.UtcNow;
+            var user = $"{CurrentUser()} (Auto Allocate ตามสัดส่วน)";
+            foreach (var p in toApply)
+            {
+                var line = byId[p.LineId];
+                foreach (var s in p.Shares.Where(s => s.ResourceId is not null && s.Quantity != 0))
+                    db.BillingAllocations.Add(new BillingAllocation
+                    {
+                        BillingInvoiceLineId = p.LineId, ResourceId = s.ResourceId!.Value, Quantity = s.Quantity,
+                        UpdatedAt = now, UpdatedBy = user,
+                    });
+                var other = p.Shares.FirstOrDefault(s => s.ResourceId is null && s.Quantity != 0);
+                line.OtherQuantity = other?.Quantity;
+                line.OtherNote = other is null ? null : Truncate(other.Name["Other: ".Length..], 200);
+            }
+            await db.SaveChangesAsync();
+        }
+        return Ok(new BillingEstimateAllocateResult(req.Apply ? toApply.Count : 0, plan.Count - toApply.Count, [.. plan]));
+    }
+
+    private static string Truncate(string s, int max) => s.Length <= max ? s : s[..max];
+
+    /// <summary>
     /// Sets the line's "Other" allocation — manday given to someone outside the resource master
     /// (another department…), with a note saying who. Same rules as a matrix cell: confirmed,
     /// unlocked lines only; null/0 clears the quantity.

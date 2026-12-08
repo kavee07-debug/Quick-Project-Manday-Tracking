@@ -15,6 +15,13 @@ public record ProjectDto(int ProjectId, string Code, string Name, string? Descri
     decimal? Revenue, string? TimesheetMapping, string? TrainingDate, DateOnly? StartDate, DateOnly? EndDate,
     decimal TotalBudget, decimal TotalAdjust, decimal TotalActual, decimal Remaining,
     decimal TotalBilling = 0);   // sum of the Billing estimate on the project's Budget rows
+// Auto Billing estimate for a project: Revenue ÷ the rate of the year in its code (SOJ26… = 2026),
+// split over the Budget rows by their Manday. Apply = false previews only.
+public record ProjectBillingEstimateRequest(bool Apply);
+public record ProjectBillingEstimateRow(int MandayEntryId, string TaskName, string? ResourceName, decimal Manday,
+    decimal? Current, decimal? Next);
+public record ProjectBillingEstimateResult(int Year, decimal Rate, decimal Revenue, decimal TotalBilling,
+    decimal TotalManday, bool Applied, ProjectBillingEstimateRow[] Rows);
 public record ProjectUpsert(string Code, string Name, string? Description, int? CustomerId,
     string? Type, string Status, decimal? Progress,
     decimal? Revenue, string? TimesheetMapping, string? TrainingDate, DateOnly? StartDate, DateOnly? EndDate);
@@ -127,6 +134,13 @@ public record BillingOtherRequest(decimal? Quantity, string? Note);
 public record BillingBulkAllocateItem(int LineId, decimal? Quantity);
 public record BillingBulkAllocateRequest(int? ResourceId, bool Other, BillingBulkAllocateItem[] Items);
 public record BillingBulkAllocateResult(int Updated, int Skipped);
+
+// Auto Allocate by the Billing estimate (Estimate & Actual > Budget rows): preview (Apply = false)
+// or write (Apply = true). One plan line per requested line: its split, or why it is skipped.
+public record BillingEstimateAllocateRequest(int[] Ids, bool Apply);
+public record BillingEstimateShare(int? ResourceId, string Name, decimal Estimate, decimal Quantity);   // ResourceId null = Other
+public record BillingEstimatePlanLine(int LineId, string? Basis, string? Skip, BillingEstimateShare[] Shares);
+public record BillingEstimateAllocateResult(int Updated, int Skipped, BillingEstimatePlanLine[] Lines);
 // Excel export of the Allocate screen: the filtered lines' ids in screen order, plus a short
 // description of the filters for the sheet's header note.
 public record BillingExportRequest(int[] Ids, string? FilterSummary);

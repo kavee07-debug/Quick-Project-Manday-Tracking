@@ -7,6 +7,9 @@
     // KPI stat cards (same look as the Project list)
   }
 
+  // Auto Billing estimate button — its own row under the Import/Export bar
+  &__autobilling { display: flex; justify-content: flex-end; margin-top: calc(-1 * var(--space-3)); }
+
   &__task {
     padding: var(--space-4) var(--space-5) var(--space-2);
   }

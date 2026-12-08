@@ -4,6 +4,7 @@ import type { EntryType, MandayEntry, MandayUpsert, Resource, TaskItem, TaskSumm
 import { useAuth } from '../auth/AuthContext';
 import { Modal } from './Modal';
 import { ImportExportBar } from './ImportExportBar';
+import { AutoBillingEstimateModal } from './AutoBillingEstimateModal';
 import { PositionBadge } from './PositionBadge';
 import { TaskStatusBadge } from './TaskStatusBadge';
 import './EstimateActualTab.scss';
@@ -48,6 +49,7 @@ export function EstimateActualTab({ projectId, projectCode, projectRevenue, proj
   const [editingId, setEditingId] = useState<number | null>(null);
   const [form, setForm] = useState<FormState | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [autoBilling, setAutoBilling] = useState(false);
 
   // Types this user may create/edit.
   const allowedTypes = useMemo<EntryType[]>(
@@ -186,6 +188,18 @@ export function EstimateActualTab({ projectId, projectCode, projectRevenue, proj
         canImport={isManager}
         onImported={load}
       />
+      {isManager && !isMA && (
+        <div className="ea__autobilling">
+          <button className="btn btn--sm" onClick={() => setAutoBilling(true)}
+            title="Revenue ÷ Billing Manday Rate ของปีตามรหัส Job แล้วปันให้รายการ Budget ตามสัดส่วน Manday">
+            ⚡ Auto ประมาณการ Billing
+          </button>
+        </div>
+      )}
+      {autoBilling && (
+        <AutoBillingEstimateModal projectId={projectId} onClose={() => setAutoBilling(false)}
+          onDone={async () => { setAutoBilling(false); await load(); }} />
+      )}
 
       <div className="kpi-grid ea__kpi">
         <div className="statcard statcard--teal">
