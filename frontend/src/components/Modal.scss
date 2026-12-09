@@ -20,6 +20,8 @@
 
   // Wider variant for data tables (e.g. the summary "explain" breakdown).
   &--wide { max-width: 860px; }
+  // Extra-wide for wide previews (e.g. Get Job Estimate from BC) — nearly the full viewport.
+  &--xwide { max-width: min(1400px, calc(100vw - 2 * var(--space-6))); }
 
   &__head {
     flex-shrink: 0;

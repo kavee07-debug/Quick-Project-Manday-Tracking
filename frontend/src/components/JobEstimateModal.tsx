@@ -70,7 +70,7 @@ export function JobEstimateModal({ projectId, resources, onClose, onDone }: {
   const activeResources = resources.filter((r) => r.isActive);
 
   return (
-    <Modal title="⬇ Get Job Estimate จาก BC" onClose={onClose} className="modal--wide">
+    <Modal title="⬇ Get Job Estimate จาก BC" onClose={onClose} className="modal--xwide">
       {!plan && !error && <p className="muted">กำลังดึงข้อมูลจาก BC…</p>}
       {plan && (
         <>
@@ -83,7 +83,7 @@ export function JobEstimateModal({ projectId, resources, onClose, onDone }: {
             Get ซ้ำจะอัปเดตรายการเดิม (Billing ประมาณการยังอยู่) · รายการที่บันทึกเองในระบบจะไม่ถูกแตะ ·
             บรรทัดที่มีแค่ Resource Group ให้เลือก Resource ได้
           </p>
-          <div style={{ maxHeight: '50vh', overflow: 'auto' }}>
+          <div style={{ maxHeight: '60vh', overflow: 'auto' }}>
             <table className="table">
               <thead>
                 <tr>
