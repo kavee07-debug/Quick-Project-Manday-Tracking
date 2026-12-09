@@ -151,6 +151,153 @@ public class ProjectsController(QtmDbContext db) : ControllerBase
         return Ok(new ProjectBillingEstimateResult(year, r0, revenue, totalBilling, totalManday, req?.Apply == true, result));
     }
 
+    public const string BcSource = "BC";
+    private const string ExcludedResourceNo = "Q99-006";
+
+    /// <summary>
+    /// Get Job Estimate — pulls the job's BC Job Planning Cost Estimate (QERP_JobPlanningCostEstimate),
+    /// keeps Type = Resource lines whose No. is not Q99-006, and turns each into a Budget row on the
+    /// task whose name is the line's Job Task No. Rows are tagged Source = 'BC' + SourceRef (the BC
+    /// line key), so getting again updates the same rows (the Billing estimate is kept), adds new
+    /// lines, and removes BC rows whose line is gone from BC. Rows keyed in by hand are never touched.
+    /// The resource is the BC No. (Resource.Code; a new code is created on apply, named from the
+    /// line's Description); a resource-group-only line (blank No.) takes ResourcePicks[SourceRef],
+    /// else keeps the row's current resource. Keyed-in Budget rows of the tasks that get BC lines are
+    /// listed (Manual) and deleted only when ReplaceManual is set. Apply = false only previews.
+    /// </summary>
+    [HttpPost("{id:int}/job-estimate")]
+    [Authorize(Roles = Roles.Managers)]
+    public async Task<ActionResult<JobEstimateResult>> GetJobEstimate(int id, JobEstimateRequest req,
+        [FromServices] Qtm.Api.Services.D365BcClient bc, CancellationToken ct)
+    {
+        var p = await db.Projects.FindAsync([id], ct);
+        if (p is null) return NotFound();
+        if (p.Type == "MA")
+            return BadRequest(new { message = "โปรเจกต์ประเภท MA ไม่สามารถกำหนด Budget ได้" });
+        var s = await db.D365BcSettings.FirstOrDefaultAsync(x => x.Id == 1, ct);
+        if (s is null) return BadRequest(new { message = "ยังไม่ได้ตั้งค่าการเชื่อมต่อ D365BC (หน้า ตั้งค่า API (BC))" });
+
+        List<Qtm.Api.Services.D365JobCostEstimateLine> fetched;
+        try
+        {
+            var token = await bc.GetTokenAsync(s, ct);
+            fetched = await bc.GetJobCostEstimateAsync(s, token, p.Code, ct);
+        }
+        catch (Qtm.Api.Services.D365BcException ex) { return BadRequest(new { message = ex.Message }); }
+
+        var lines = fetched
+            .Where(l => string.Equals(l.Type?.Trim(), "Resource", StringComparison.OrdinalIgnoreCase)
+                        && !string.Equals(l.No?.Trim(), ExcludedResourceNo, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(l => l.JobTaskNo).ThenBy(l => l.JobPlanningLineNo).ThenBy(l => l.LineNo)
+            .ToList();
+
+        var tasks = (await db.Tasks.Where(t => t.ProjectId == id).ToListAsync(ct))
+            .GroupBy(t => t.Name.Trim(), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        var resources = (await db.Resources.ToListAsync(ct))
+            .GroupBy(r => r.Code.Trim(), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        var resourceById = resources.Values.ToDictionary(r => r.ResourceId);
+        var existing = (await db.MandayEntries.Include(e => e.Task).Include(e => e.Resource)
+                .Where(e => e.Task!.ProjectId == id && e.Source == BcSource && e.SourceRef != null)
+                .ToListAsync(ct))
+            .GroupBy(e => e.SourceRef!).ToDictionary(g => g.Key, g => g.First());
+        var picks = req?.ResourcePicks ?? [];
+
+        var plan = new List<(Qtm.Api.Services.D365JobCostEstimateLine Line, TaskItem? Task, int? ResourceId,
+            string? NewResourceCode, MandayEntry? Entry, JobEstimateRow Row)>();
+        foreach (var l in lines)
+        {
+            var key = l.Key;
+            var no = string.IsNullOrWhiteSpace(l.No) ? null : l.No.Trim();
+            var entry = existing.GetValueOrDefault(key);
+            tasks.TryGetValue(l.JobTaskNo.Trim(), out var task);
+
+            int? resourceId = null; string? resourceName = null; string? newCode = null;
+            if (no is not null)
+            {
+                if (resources.TryGetValue(no, out var r)) { resourceId = r.ResourceId; resourceName = r.Name; }
+                else { newCode = no; resourceName = string.IsNullOrWhiteSpace(l.Description) ? no : l.Description.Trim(); }
+            }
+            else if (picks.TryGetValue(key, out var picked))
+            {
+                resourceId = picked is int pid && resourceById.ContainsKey(pid) ? pid : null;
+            }
+            else resourceId = entry?.ResourceId;
+            if (resourceId is int rid && resourceName is null) resourceName = resourceById.GetValueOrDefault(rid)?.Name;
+
+            string action; string? reason = null;
+            if (task is null) { action = "skip"; reason = $"ไม่พบ Task {l.JobTaskNo} ในโปรเจกต์"; }
+            else if (task.Status == "Done" && entry is null) { action = "skip"; reason = "Task เสร็จแล้ว"; }
+            else if (l.Quantity < 0) { action = "skip"; reason = "Quantity ติดลบ"; }
+            else if (entry is null) action = "new";
+            else if (entry.TaskId == task.TaskId && entry.Manday == l.Quantity && entry.StartDate == l.StartDate
+                     && entry.EndDate == l.EndDate && entry.ResourceId == resourceId && newCode is null) action = "same";
+            else action = "update";
+            if (newCode is not null && action is "new" or "update") reason = $"สร้าง Resource ใหม่ {newCode}";
+
+            plan.Add((l, task, resourceId, newCode, entry, new JobEstimateRow(key, l.JobTaskNo, no,
+                string.IsNullOrWhiteSpace(l.ResourceGroupNo) ? null : l.ResourceGroupNo.Trim(),
+                string.IsNullOrWhiteSpace(l.Description) ? null : l.Description.Trim(), l.Quantity,
+                l.StartDate, l.EndDate, task?.TaskId, resourceId, resourceName, entry?.MandayEntryId,
+                entry?.Manday, action, reason)));
+        }
+
+        // BC rows whose line is no longer in BC (or no longer passes the filter) — removed on apply.
+        var keys = lines.Select(l => l.Key).ToHashSet();
+        var gone = existing.Values.Where(e => !keys.Contains(e.SourceRef!)).OrderBy(e => e.Task!.Name).ToList();
+        var removed = gone.Select(e => new JobEstimateRemoved(e.MandayEntryId, e.Task!.Name, e.Resource?.Name, e.Manday)).ToArray();
+
+        // Keyed-in Budget rows in the tasks that receive BC lines — BC's lines would double-count them.
+        var bcTaskIds = plan.Where(x => x.Row.Action is "new" or "update" or "same").Select(x => x.Task!.TaskId).ToHashSet();
+        var manualRows = await db.MandayEntries.Include(e => e.Task).Include(e => e.Resource)
+            .Where(e => bcTaskIds.Contains(e.TaskId) && e.EntryType == "Budget" && e.Source == null)
+            .OrderBy(e => e.Task!.Name).ThenBy(e => e.MandayEntryId)
+            .ToListAsync(ct);
+        var manual = manualRows.Select(e => new JobEstimateRemoved(e.MandayEntryId, e.Task!.Name, e.Resource?.Name, e.Manday)).ToArray();
+
+        int added = plan.Count(x => x.Row.Action == "new"), updated = plan.Count(x => x.Row.Action == "update");
+        var apply = req?.Apply == true;
+        var replaceManual = req?.ReplaceManual == true;
+        if (apply)
+        {
+            var now = DateTime.UtcNow;
+            var created = new Dictionary<string, ResourceItem>(StringComparer.OrdinalIgnoreCase);
+            foreach (var x in plan.Where(x => x.Row.Action is "new" or "update"))
+            {
+                ResourceItem? newRes = null;
+                if (x.NewResourceCode is string code && !created.TryGetValue(code, out newRes))
+                {
+                    newRes = new ResourceItem { Code = Truncate(code, 50), Name = Truncate(x.Row.ResourceName ?? code, 100), IsActive = true };
+                    db.Resources.Add(newRes);
+                    created[code] = newRes;
+                }
+                var e = x.Entry;
+                if (e is null)
+                {
+                    e = new MandayEntry { EntryType = "Budget", Source = BcSource, SourceRef = x.Line.Key, CreatedAt = now };
+                    db.MandayEntries.Add(e);
+                }
+                else e.UpdatedAt = now;
+                e.TaskId = x.Task!.TaskId;
+                e.EntryType = "Budget";
+                e.Manday = x.Line.Quantity;
+                e.StartDate = x.Line.StartDate;
+                e.EndDate = x.Line.EndDate;
+                if (newRes is not null) e.Resource = newRes; else e.ResourceId = x.ResourceId;
+            }
+            db.MandayEntries.RemoveRange(gone);
+            if (replaceManual) db.MandayEntries.RemoveRange(manualRows);
+            await db.SaveChangesAsync(ct);
+        }
+
+        var deleted = apply ? gone.Count + (replaceManual ? manualRows.Count : 0) : 0;
+        return Ok(new JobEstimateResult(p.Code, fetched.Count, apply, added, updated, deleted,
+            plan.Select(x => x.Row).ToArray(), removed, manual));
+    }
+
+    private static string Truncate(string v, int max) => v.Length > max ? v[..max] : v;
+
     [HttpPost]
     [Authorize(Roles = Roles.Managers)]
     public async Task<ActionResult<ProjectDto>> Create(ProjectUpsert req)

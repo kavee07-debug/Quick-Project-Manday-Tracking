@@ -97,6 +97,24 @@ export interface MandayEntry {
   note?: string | null;
   /** Budget rows only: estimated manday this person will be billed for on the task (≤ 3 decimals). */
   billingManday?: number | null;
+  /** Where the row came from: 'BC' = Get Job Estimate, 'Timesheet' = applied from a BC timesheet, null = keyed in. */
+  source?: string | null;
+}
+
+// Get Job Estimate (POST /projects/{id}/job-estimate) — BC QERP_JobPlanningCostEstimate → Budget rows
+export type JobEstimateAction = 'new' | 'update' | 'same' | 'skip';
+export interface JobEstimateRow {
+  sourceRef: string; jobTaskNo: string; resourceNo?: string | null; resourceGroupNo?: string | null;
+  description?: string | null; quantity: number; startDate?: string | null; endDate?: string | null;
+  taskId?: number | null; resourceId?: number | null; resourceName?: string | null;
+  mandayEntryId?: number | null; currentManday?: number | null; action: JobEstimateAction; reason?: string | null;
+}
+export interface JobEstimateRemoved { mandayEntryId: number; taskName: string; resourceName?: string | null; manday: number }
+export interface JobEstimateResult {
+  jobNo: string; fetched: number; applied: boolean; added: number; updated: number; deleted: number;
+  rows: JobEstimateRow[]; removed: JobEstimateRemoved[];
+  /** Keyed-in Budget rows of the tasks that get BC lines (deleted only with replaceManual). */
+  manual: JobEstimateRemoved[];
 }
 
 // Auto Billing estimate (POST /projects/{id}/billing-estimate)

@@ -27,6 +27,15 @@ public record D365Timesheet(string SystemId, string? JobNo, string? JobDescripti
     string? No, decimal? Quantity, decimal? QuantityMD, string? Comment, string? ProjectManager,
     string? TimesheetStatus, string RawJson);
 
+/// <summary>A QERP_JobPlanningCostEstimate line (BC Job Planning Cost Estimate).</summary>
+public record D365JobCostEstimateLine(string JobNo, string JobTaskNo, int JobPlanningLineNo, int LineNo,
+    string? Type, string? No, string? ResourceGroupNo, string? Description, decimal Quantity,
+    DateOnly? StartDate, DateOnly? EndDate)
+{
+    /// <summary>Stable key of the BC line — stored in MandayEntry.SourceRef.</summary>
+    public string Key => $"{JobNo}|{JobTaskNo}|{JobPlanningLineNo}|{LineNo}";
+}
+
 /// <summary>Raised when a D365BC call fails; Message is safe to show to the user.</summary>
 public class D365BcException(string message) : Exception(message);
 
@@ -50,6 +59,8 @@ public class D365BcClient(HttpClient http)
     // Timesheets live on the custom QERP surface (same publisher/group/version as Job).
     private const string TimesheetEntitySet = "entitySetTimesheettoPowerBI";
     private const string TimesheetResourceGroupFilter = "CD";   // resourceGroupNo contains 'CD'
+    // Job planning cost estimate — a BC web service (ODataV4 page), addressed by ?company=<id>.
+    private const string JobCostEstimateService = "QERP_JobPlanningCostEstimate";
 
     private static readonly JsonSerializerOptions JsonOpts = new() { PropertyNameCaseInsensitive = true };
 
@@ -288,6 +299,47 @@ public class D365BcClient(HttpClient http)
             tasks.Add(new D365JobTask(no!, FirstString(el, "description", "taskDescription")));
         }
         return tasks;
+    }
+
+    /// <summary>
+    /// Job Planning Cost Estimate — the QERP_JobPlanningCostEstimate web service (ODataV4 page),
+    /// filtered server-side by Job_No, following @odata.nextLink. Every line type is returned;
+    /// the caller keeps Type = Resource only.
+    /// </summary>
+    public async Task<List<D365JobCostEstimateLine>> GetJobCostEstimateAsync(D365BcSetting s, string token, string jobNo, CancellationToken ct)
+    {
+        var filter = $"Job_No eq '{jobNo.Replace("'", "''")}'";
+        string? url = $"{BaseUrl}/v2.0/{s.TenantId}/{s.EnvironmentId}/ODataV4/{JobCostEstimateService}"
+                    + $"?company={Uri.EscapeDataString(s.CompanyId)}&$filter={Uri.EscapeDataString(filter)}";
+
+        var lines = new List<D365JobCostEstimateLine>();
+        while (!string.IsNullOrEmpty(url))
+        {
+            var body = await GetAsync(url, token, "ดึง Job Planning Cost Estimate", ct);
+            using var doc = JsonDocument.Parse(body);
+            var root = doc.RootElement;
+            if (root.TryGetProperty("value", out var arr) && arr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var el in arr.EnumerateArray())
+                {
+                    lines.Add(new D365JobCostEstimateLine(
+                        JobNo: FirstString(el, "Job_No") ?? jobNo,
+                        JobTaskNo: FirstString(el, "Job_Task_No") ?? string.Empty,
+                        JobPlanningLineNo: (int)(FirstDecimalN(el, "Job_Planning_Line_No") ?? 0),
+                        LineNo: (int)(FirstDecimalN(el, "Line_No") ?? 0),
+                        Type: FirstString(el, "Type"),
+                        No: FirstString(el, "No"),
+                        ResourceGroupNo: FirstString(el, "Resource_Group_No"),
+                        Description: FirstString(el, "Description"),
+                        Quantity: FirstDecimal(el, "Quantity"),
+                        StartDate: FirstDate(el, "Start_Date"),
+                        EndDate: FirstDate(el, "End_Date")));
+                }
+            }
+            url = root.TryGetProperty("@odata.nextLink", out var next) && next.ValueKind == JsonValueKind.String
+                ? next.GetString() : null;
+        }
+        return lines;
     }
 
     /// <summary>

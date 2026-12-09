@@ -17,7 +17,8 @@ public class MandayEntriesController(QtmDbContext db) : ControllerBase
 
     private static MandayEntryDto ToDto(MandayEntry m) =>
         new(m.MandayEntryId, m.TaskId, m.EntryType, m.ResourceId, m.Resource?.Name, m.Resource?.Position,
-            m.Manday, m.EntryDate, m.StartDate, m.EndDate, m.Note, m.BillingManday);
+            m.Manday, m.EntryDate, m.StartDate, m.EndDate, m.Note, m.BillingManday,
+            m.Source ?? (m.SourceSystemId != null ? "Timesheet" : null));
 
     // Billing is an estimate on Budget rows only; any other type never carries one.
     private static decimal? BillingOf(MandayUpsert req) => req.EntryType == "Budget" ? req.BillingManday : null;

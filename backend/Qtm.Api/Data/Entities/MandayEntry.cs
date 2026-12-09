@@ -15,6 +15,8 @@ public class MandayEntry
     public string? Note { get; set; }
     public string? SourceSystemId { get; set; }            // D365 timesheet systemId when applied from Timesheet screen
     public DateTime? AppliedAt { get; set; }               // when applied from a timesheet
+    public string? Source { get; set; }                    // 'BC' when pulled by Get Job Estimate; null = keyed in
+    public string? SourceRef { get; set; }                 // BC line key JobNo|JobTaskNo|JobPlanningLineNo|LineNo
     public DateTime CreatedAt { get; set; }
     public DateTime? UpdatedAt { get; set; }
 

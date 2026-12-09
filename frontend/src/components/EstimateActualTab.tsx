@@ -5,6 +5,7 @@ import { useAuth } from '../auth/AuthContext';
 import { Modal } from './Modal';
 import { ImportExportBar } from './ImportExportBar';
 import { AutoBillingEstimateModal } from './AutoBillingEstimateModal';
+import { JobEstimateModal } from './JobEstimateModal';
 import { PositionBadge } from './PositionBadge';
 import { TaskStatusBadge } from './TaskStatusBadge';
 import './EstimateActualTab.scss';
@@ -23,6 +24,13 @@ const md3 = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 
 /** Sum of the Billing estimate over Budget rows (rounded to 3 dp, like the stored values). */
 const sumBilling = (rows: MandayEntry[]) =>
   Math.round(rows.reduce((s, e) => s + (e.entryType === 'Budget' ? e.billingManday ?? 0 : 0), 0) * 1000) / 1000;
+
+/** Where a manday row came from: BC (Get Job Estimate), Timesheet (applied from BC), or keyed in (—). */
+function SourceBadge({ source }: { source?: string | null }) {
+  if (source === 'BC') return <span className="badge badge--purple" title="ดึงมาจาก BC (Get Job Estimate)">BC</span>;
+  if (source === 'Timesheet') return <span className="badge badge--green" title="Apply มาจาก Timesheet ของ BC">Timesheet</span>;
+  return <span className="muted" title="บันทึกในระบบ">—</span>;
+}
 
 // `billing` is the input's text, so a half-typed value ("1.") isn't reformatted while typing.
 interface FormState extends Omit<MandayUpsert, 'billingManday'> {
@@ -50,6 +58,7 @@ export function EstimateActualTab({ projectId, projectCode, projectRevenue, proj
   const [form, setForm] = useState<FormState | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [autoBilling, setAutoBilling] = useState(false);
+  const [jobEstimate, setJobEstimate] = useState(false);
 
   // Types this user may create/edit.
   const allowedTypes = useMemo<EntryType[]>(
@@ -190,11 +199,19 @@ export function EstimateActualTab({ projectId, projectCode, projectRevenue, proj
       />
       {isManager && !isMA && (
         <div className="ea__autobilling">
+          <button className="btn btn--sm" onClick={() => setJobEstimate(true)}
+            title="ดึง Job Planning Cost Estimate จาก BC (Type = Resource) มาเป็นรายการ Budget">
+            ⬇ Get Job Estimate
+          </button>
           <button className="btn btn--sm" onClick={() => setAutoBilling(true)}
             title="Revenue ÷ Billing Manday Rate ของปีตามรหัส Job แล้วปันให้รายการ Budget ตามสัดส่วน Manday">
             ⚡ Auto ประมาณการ Billing
           </button>
         </div>
+      )}
+      {jobEstimate && (
+        <JobEstimateModal projectId={projectId} resources={resources} onClose={() => setJobEstimate(false)}
+          onDone={async () => { setJobEstimate(false); await load(); }} />
       )}
       {autoBilling && (
         <AutoBillingEstimateModal projectId={projectId} onClose={() => setAutoBilling(false)}
@@ -272,6 +289,7 @@ export function EstimateActualTab({ projectId, projectCode, projectRevenue, proj
                   <th>Project</th>
                   <th>Task</th>
                   <th>Type</th>
+                  <th title="BC = ดึงจาก BC (Get Job Estimate) · Timesheet = Apply จาก Timesheet ของ BC · ว่าง = บันทึกในระบบ">ที่มา</th>
                   <th>Resource</th>
                   <th>Position</th>
                   <th className="num">Manday</th>
@@ -284,13 +302,14 @@ export function EstimateActualTab({ projectId, projectCode, projectRevenue, proj
               </thead>
               <tbody>
                 {rows.length === 0 ? (
-                  <tr><td colSpan={11} className="muted">ยังไม่มีรายการ</td></tr>
+                  <tr><td colSpan={12} className="muted">ยังไม่มีรายการ</td></tr>
                 ) : (
                   rows.map((e) => (
                     <tr key={e.mandayEntryId}>
                       <td>{projectCode}</td>
                       <td>{task.name}</td>
                       <td><span className={`badge badge--${e.entryType.toLowerCase()}`}>{e.entryType}</span></td>
+                      <td><SourceBadge source={e.source} /></td>
                       <td>{e.resourceName ?? '—'}</td>
                       <td><PositionBadge position={e.resourcePosition} /></td>
                       <td className="num">{fmt(e.manday)}</td>

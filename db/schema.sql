@@ -218,6 +218,8 @@ CREATE TABLE dbo.MandayEntry (
     Note          NVARCHAR(500) NULL,
     SourceSystemId NVARCHAR(100) NULL,        -- D365 timesheet systemId when applied from the Timesheet screen
     AppliedAt     DATETIME2(0) NULL,          -- when this Actual was applied from a timesheet
+    Source        NVARCHAR(20) NULL,          -- 'BC' when pulled by Get Job Estimate (QERP_JobPlanningCostEstimate); NULL = keyed in
+    SourceRef     NVARCHAR(100) NULL,         -- BC line key JobNo|JobTaskNo|JobPlanningLineNo|LineNo
     CreatedAt     DATETIME2(0) NOT NULL CONSTRAINT DF_Manday_CreatedAt DEFAULT (SYSUTCDATETIME()),
     UpdatedAt     DATETIME2(0) NULL,
     CONSTRAINT FK_Manday_Task     FOREIGN KEY (TaskId)     REFERENCES dbo.Task(TaskId) ON DELETE CASCADE,
@@ -232,6 +234,7 @@ CREATE INDEX IX_Task_ProjectId        ON dbo.Task(ProjectId);
 CREATE INDEX IX_Manday_TaskId         ON dbo.MandayEntry(TaskId);
 CREATE INDEX IX_Manday_Task_Type      ON dbo.MandayEntry(TaskId, EntryType);
 CREATE INDEX IX_Manday_SourceSystemId ON dbo.MandayEntry(SourceSystemId);
+CREATE INDEX IX_Manday_SourceRef      ON dbo.MandayEntry(SourceRef);
 GO
 
 /* ============================================================

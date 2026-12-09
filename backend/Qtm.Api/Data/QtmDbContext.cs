@@ -110,6 +110,9 @@ public class QtmDbContext(DbContextOptions<QtmDbContext> options, DbSettingsProv
             e.Property(x => x.Note).HasMaxLength(500);
             e.Property(x => x.SourceSystemId).HasMaxLength(100);
             e.HasIndex(x => x.SourceSystemId);
+            e.Property(x => x.Source).HasMaxLength(20);
+            e.Property(x => x.SourceRef).HasMaxLength(100);
+            e.HasIndex(x => x.SourceRef);
             e.HasOne(x => x.Task)
                 .WithMany(t => t.MandayEntries)
                 .HasForeignKey(x => x.TaskId);

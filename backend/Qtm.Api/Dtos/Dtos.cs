@@ -18,6 +18,21 @@ public record ProjectDto(int ProjectId, string Code, string Name, string? Descri
 // Auto Billing estimate for a project: Revenue ÷ the rate of the year in its code (SOJ26… = 2026),
 // split over the Budget rows by their Manday. Apply = false previews only.
 public record ProjectBillingEstimateRequest(bool Apply);
+
+// Get Job Estimate — Budget rows from D365 BC QERP_JobPlanningCostEstimate (Type = Resource, No <> Q99-006).
+// ResourcePicks: SourceRef -> ResourceId for BC lines with no resource No. (resource-group only).
+// ReplaceManual: also delete keyed-in Budget rows of the tasks that get BC lines (avoids double-counting).
+public record JobEstimateRequest(bool Apply, Dictionary<string, int?>? ResourcePicks, bool ReplaceManual = false);
+// Action: new | update | same | skip   (skip -> Reason says why)
+public record JobEstimateRow(string SourceRef, string JobTaskNo, string? ResourceNo, string? ResourceGroupNo,
+    string? Description, decimal Quantity, DateOnly? StartDate, DateOnly? EndDate,
+    int? TaskId, int? ResourceId, string? ResourceName, int? MandayEntryId, decimal? CurrentManday,
+    string Action, string? Reason);
+// Rows already pulled from BC whose BC line no longer exists — removed on apply.
+public record JobEstimateRemoved(int MandayEntryId, string TaskName, string? ResourceName, decimal Manday);
+// Manual: keyed-in Budget rows of the tasks that get BC lines — deleted on apply only with ReplaceManual.
+public record JobEstimateResult(string JobNo, int Fetched, bool Applied, int Added, int Updated, int Deleted,
+    JobEstimateRow[] Rows, JobEstimateRemoved[] Removed, JobEstimateRemoved[] Manual);
 public record ProjectBillingEstimateRow(int MandayEntryId, string TaskName, string? ResourceName, decimal Manday,
     decimal? Current, decimal? Next);
 public record ProjectBillingEstimateResult(int Year, decimal Rate, decimal Revenue, decimal TotalBilling,
@@ -33,7 +48,7 @@ public record TaskUpsert(string Name, string? Description, string Status, int So
 // ---- Manday ----
 public record MandayEntryDto(int MandayEntryId, int TaskId, string EntryType, int? ResourceId,
     string? ResourceName, string? ResourcePosition, decimal Manday, DateOnly? EntryDate,
-    DateOnly? StartDate, DateOnly? EndDate, string? Note, decimal? BillingManday);
+    DateOnly? StartDate, DateOnly? EndDate, string? Note, decimal? BillingManday, string? Source = null);
 // BillingManday: Budget rows only (estimated manday to be billed, up to 3 decimals); ignored otherwise.
 public record MandayUpsert(string EntryType, int? ResourceId, decimal Manday, DateOnly? EntryDate,
     DateOnly? StartDate, DateOnly? EndDate, string? Note, decimal? BillingManday = null);
