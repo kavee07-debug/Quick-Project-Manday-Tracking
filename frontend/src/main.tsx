@@ -8,6 +8,7 @@ import '@fontsource/sarabun/700.css';
 import './styles/global.scss';
 import App from './App.tsx';
 import { AuthProvider } from './auth/AuthContext';
+import { ConfirmHost } from './components/ConfirmDialog';
 import { ensureMsalInit, msalInstance } from './auth/msal';
 import { API_BASE } from './api/client';
 
@@ -46,6 +47,7 @@ completeMsRedirect()
         <BrowserRouter>
           <AuthProvider>
             <App />
+            <ConfirmHost />
           </AuthProvider>
         </BrowserRouter>
       </StrictMode>,

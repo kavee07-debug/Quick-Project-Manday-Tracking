@@ -9,6 +9,7 @@ import { useAuth } from '../auth/AuthContext';
 import { money, periodLabel, RevenueStatusBadge } from './RevenueMonthlyListPage';
 import { Modal } from '../components/Modal';
 import { RefreshButton } from '../components/RefreshButton';
+import { askConfirm } from '../components/ConfirmDialog';
 import './RevenueMonthlyPage.scss';
 
 /** Which % column drives the revenue figure. */
@@ -174,7 +175,7 @@ export default function RevenueMonthlyDetailPage() {
   }
 
   async function removeVersion(versionNo: number) {
-    if (!confirm(`ลบ Version ${versionNo} ของงวดนี้? ลบแล้วกู้คืนไม่ได้`)) return;
+    if (!await askConfirm(`ลบ Version ${versionNo} ของงวดนี้? ลบแล้วกู้คืนไม่ได้`)) return;
     setArchiveBusy(true);
     setError(null);
     try {
@@ -266,7 +267,7 @@ export default function RevenueMonthlyDetailPage() {
 
   /** Confirm closes the month (read-only); Reopen puts it back to "Est Revenue". */
   async function setConfirmed(confirm: boolean) {
-    if (confirm && !window.confirm('Confirm Revenue งวดนี้? หลังจากนี้จะแก้ไข/import/ลบไม่ได้จนกว่าจะกด Reopen')) return;
+    if (confirm && !await askConfirm('Confirm Revenue งวดนี้? หลังจากนี้จะแก้ไข/import/ลบไม่ได้จนกว่าจะกด Reopen')) return;
     setError(null);
     try {
       setData(await api.post<RevenueMonthDetail>(`/revenue-monthly/${id}/${confirm ? 'confirm' : 'reopen'}`, {}));
@@ -341,7 +342,7 @@ export default function RevenueMonthlyDetailPage() {
 
   async function removeManual(l: RevenueMonthLine) {
     if (!l.manualLineId) return;
-    if (!confirm(`ลบบรรทัดที่เพิ่มเอง "${l.jobNo}" ?`)) return;
+    if (!await askConfirm(`ลบบรรทัดที่เพิ่มเอง "${l.jobNo}" ?`)) return;
     setError(null);
     try {
       await api.del(`/revenue-monthly/${id}/manual-lines/${l.manualLineId}`);

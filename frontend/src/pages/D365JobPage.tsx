@@ -4,6 +4,7 @@ import { PROJECT_TYPES, type CreateProjectsResult, type D365FetchResult, type D3
 import { useAuth } from '../auth/AuthContext';
 import { Modal } from '../components/Modal';
 import { RefreshButton } from '../components/RefreshButton';
+import { askConfirm } from '../components/ConfirmDialog';
 import './D365JobPage.scss';
 
 export default function D365JobPage() {
@@ -130,7 +131,7 @@ export default function D365JobPage() {
   }
 
   async function createOne(row: D365StagingRow) {
-    if (!confirm(`สร้าง Project "${row.jobNo}" ?`)) return;
+    if (!await askConfirm(`สร้าง Project "${row.jobNo}" ?`)) return;
     try {
       await api.post(`/d365/staging/${row.stagingId}/create-project`);
       await load();
@@ -140,7 +141,7 @@ export default function D365JobPage() {
   }
 
   async function updateOne(row: D365StagingRow) {
-    if (!confirm(`อัพเดทข้อมูล (พร้อม Task) ไปยัง Project "${row.jobNo}" ที่มีอยู่แล้ว ?`)) return;
+    if (!await askConfirm(`อัพเดทข้อมูล (พร้อม Task) ไปยัง Project "${row.jobNo}" ที่มีอยู่แล้ว ?`)) return;
     try {
       await api.post(`/d365/staging/${row.stagingId}/update-project`);
       await load();
@@ -152,7 +153,7 @@ export default function D365JobPage() {
   async function createEligible() {
     const eligible = rows.filter((r) => !r.alreadyExists).length;
     if (eligible === 0) return;
-    if (!confirm(`สร้าง Project จากรายการที่ยังไม่ซ้ำทั้งหมด (${eligible} รายการ) ?`)) return;
+    if (!await askConfirm(`สร้าง Project จากรายการที่ยังไม่ซ้ำทั้งหมด (${eligible} รายการ) ?`)) return;
     setBusy(true);
     try {
       const res = await api.post<CreateProjectsResult>('/d365/staging/create-eligible');
@@ -168,7 +169,7 @@ export default function D365JobPage() {
   async function createSelected() {
     const ids = [...selected];
     if (ids.length === 0) return;
-    if (!confirm(`สร้าง Project จากรายการที่เลือก (${ids.length} รายการ) ?`)) return;
+    if (!await askConfirm(`สร้าง Project จากรายการที่เลือก (${ids.length} รายการ) ?`)) return;
     setBusy(true);
     try {
       const res = await api.post<CreateProjectsResult>('/d365/staging/create-selected', { ids });
@@ -183,7 +184,7 @@ export default function D365JobPage() {
   }
 
   async function remove(row: D365StagingRow) {
-    if (!confirm(`ลบรายการ "${row.jobNo}" ออกจาก staging ?`)) return;
+    if (!await askConfirm(`ลบรายการ "${row.jobNo}" ออกจาก staging ?`)) return;
     try {
       await api.del(`/d365/staging/${row.stagingId}`);
       await load();
@@ -195,7 +196,7 @@ export default function D365JobPage() {
   async function removeSelected() {
     const ids = [...selected];
     if (ids.length === 0) return;
-    if (!confirm(`ลบรายการที่เลือก (${ids.length} รายการ) ออกจาก staging ?`)) return;
+    if (!await askConfirm(`ลบรายการที่เลือก (${ids.length} รายการ) ออกจาก staging ?`)) return;
     setBusy(true);
     try {
       await api.post('/d365/staging/delete', { ids });

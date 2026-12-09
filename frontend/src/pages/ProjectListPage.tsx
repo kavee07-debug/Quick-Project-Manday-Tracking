@@ -15,6 +15,7 @@ import { ImportExportBar } from '../components/ImportExportBar';
 import { ProgressBar } from '../components/ProgressBar';
 import { RefreshButton } from '../components/RefreshButton';
 import { StatusBadge } from '../components/StatusBadge';
+import { askConfirm } from '../components/ConfirmDialog';
 import './ProjectListPage.scss';
 
 function fmt(n: number) {
@@ -301,7 +302,7 @@ export default function ProjectListPage() {
   }
 
   async function remove(p: Project) {
-    if (!confirm(`ลบโปรเจกต์ ${p.code}? (ข้อมูล task และ manday จะถูกลบด้วย)`)) return;
+    if (!await askConfirm(`ลบโปรเจกต์ ${p.code}? (ข้อมูล task และ manday จะถูกลบด้วย)`)) return;
     try {
       await api.del(`/projects/${p.projectId}`);
       await load();

@@ -12,6 +12,7 @@ import type {
 import { useAuth } from '../auth/AuthContext';
 import { Modal } from '../components/Modal';
 import { RefreshButton } from '../components/RefreshButton';
+import { askConfirm } from '../components/ConfirmDialog';
 import './D365JobPage.scss';
 
 function fmt(n: number | null | undefined, digits = 2) {
@@ -251,7 +252,7 @@ export default function D365TimesheetPage() {
   }
 
   async function remove(row: D365TimesheetRow) {
-    if (!confirm(`ลบรายการ timesheet นี้ออกจาก staging ?`)) return;
+    if (!await askConfirm(`ลบรายการ timesheet นี้ออกจาก staging ?`)) return;
     try { await api.del(`/d365/timesheet/${row.id}`); await load(); }
     catch (err) { alert(err instanceof ApiError ? err.message : 'ลบไม่สำเร็จ'); }
   }
@@ -259,7 +260,7 @@ export default function D365TimesheetPage() {
   async function removeSelected() {
     const ids = [...selected];
     if (ids.length === 0) return;
-    if (!confirm(`ลบรายการที่เลือก (${ids.length}) ออกจาก staging ?`)) return;
+    if (!await askConfirm(`ลบรายการที่เลือก (${ids.length}) ออกจาก staging ?`)) return;
     setBusy(true);
     try { await api.post('/d365/timesheet/delete', { ids }); await load(); }
     catch (err) { alert(err instanceof ApiError ? err.message : 'ลบไม่สำเร็จ'); }
@@ -283,7 +284,7 @@ export default function D365TimesheetPage() {
   async function applySelected() {
     const ids = [...selected];
     if (ids.length === 0) return;
-    if (!confirm(`Apply เป็น Actual manday (${ids.length} รายการ) ?`)) return;
+    if (!await askConfirm(`Apply เป็น Actual manday (${ids.length} รายการ) ?`)) return;
     setBusy(true);
     try {
       const res = await api.post<D365ApplyResult>('/d365/timesheet/apply', { ids });

@@ -6,6 +6,7 @@ import { useAuth } from '../auth/AuthContext';
 import { Modal } from '../components/Modal';
 import { RefreshButton } from '../components/RefreshButton';
 import { money } from './RevenueMonthlyListPage';
+import { askConfirm } from '../components/ConfirmDialog';
 import './BillingPage.scss';
 
 // Timestamps are stored UTC and come back without a designator — add one before parsing.
@@ -67,7 +68,7 @@ export default function BillingRatesPage() {
       setFormError(`ปี ${year} มีเรทอยู่แล้ว — กดแก้ไขที่แถวนั้นแทน`); return;
     }
     if (form.existing && form.existing.lockedLines > 0 && rate !== form.existing.rate
-      && !window.confirm(`ปี ${year} มีรายการที่ Lock แล้ว ${form.existing.lockedLines} รายการ\n`
+      && !await askConfirm(`ปี ${year} มีรายการที่ Lock แล้ว ${form.existing.lockedLines} รายการ\n`
         + 'เมื่อเปลี่ยนเรท ระบบจะคำนวณ Billing Manday ใหม่ และปรับตัวเลข Allocate ของรายการที่ Lock '
         + 'ให้เท่ากับยอดใหม่โดยคงสัดส่วนของแต่ละคนไว้ — ดำเนินการต่อ?')) return;
 
@@ -87,7 +88,7 @@ export default function BillingRatesPage() {
   }
 
   async function remove(r: BillingRate) {
-    if (!window.confirm(`ลบเรทปี ${r.year}? รายการของปีนี้จะคำนวณ Billing Manday ไม่ได้จนกว่าจะตั้งเรทใหม่`)) return;
+    if (!await askConfirm(`ลบเรทปี ${r.year}? รายการของปีนี้จะคำนวณ Billing Manday ไม่ได้จนกว่าจะตั้งเรทใหม่`)) return;
     setError(null);
     setMessage(null);
     try {

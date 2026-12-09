@@ -10,6 +10,7 @@ import { PositionBadge } from '../components/PositionBadge';
 import AutoAllocateModal from './AutoAllocateModal';
 import { RefreshButton } from '../components/RefreshButton';
 import { money, TH_MONTH } from './RevenueMonthlyListPage';
+import { askConfirm } from '../components/ConfirmDialog';
 import './BillingPage.scss';
 
 /**
@@ -680,7 +681,7 @@ export default function BillingLinesPage({ mode }: { mode: BillingMode }) {
       lock: `Lock ${n} รายการที่ Allocate ครบแล้ว?\nรายการที่ Lock จะแก้ตัวเลข Allocate และยกเลิก Confirm ไม่ได้จนกว่าจะ Unlock`,
       unlock: `Unlock ${n} รายการ? จะแก้ตัวเลข Allocate ได้อีกครั้ง`,
     };
-    if (!window.confirm(prompts[action])) return;
+    if (!await askConfirm(prompts[action])) return;
 
     setBusy(true);
     setError(null);

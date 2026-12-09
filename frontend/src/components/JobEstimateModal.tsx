@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, ApiError } from '../api/client';
 import type { JobEstimateAction, JobEstimateResult, Resource } from '../api/types';
 import { Modal } from './Modal';
+import { ConfirmDialog } from './ConfirmDialog';
 
 const md = (n?: number | null) => (n == null ? '—' : n.toLocaleString(undefined, { maximumFractionDigits: 3 }));
 
@@ -39,19 +40,9 @@ export function JobEstimateModal({ projectId, resources, onClose, onDone }: {
     return () => { gone = true; };
   }, [projectId, picks]);
 
-  async function apply() {
-    if (!plan) return;
-    const lines = [
-      `ยืนยันบันทึก Job Estimate จาก BC ของ ${plan.jobNo}?`,
-      '',
-      `• เพิ่มรายการ Budget ใหม่ ${added} รายการ`,
-      `• อัปเดตรายการ BC เดิม ${updated} รายการ`,
-    ];
-    if (plan.removed.length > 0) lines.push(`• ลบรายการ BC ที่ไม่มีใน BC แล้ว ${plan.removed.length} รายการ`);
-    if (replaceManual && manualCount > 0) lines.push(`• ลบ Budget ที่บันทึกเอง ${manualCount} รายการ (ลบแล้วกู้คืนไม่ได้)`);
-    else if (manualCount > 0) lines.push('', `หมายเหตุ: เก็บ Budget ที่บันทึกเองไว้ ${manualCount} รายการ — Budget จะนับซ้ำกับรายการจาก BC`);
-    if (!window.confirm(lines.join('\n'))) return;
+  const [confirming, setConfirming] = useState(false);
 
+  async function apply() {
     setBusy(true);
     setError(null);
     try {
@@ -60,6 +51,7 @@ export function JobEstimateModal({ projectId, resources, onClose, onDone }: {
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'บันทึกไม่สำเร็จ');
       setBusy(false);
+      setConfirming(false);
     }
   }
 
@@ -173,10 +165,38 @@ export function JobEstimateModal({ projectId, resources, onClose, onDone }: {
       <div className="form-actions">
         <button type="button" className="btn" onClick={onClose}>ยกเลิก</button>
         <button type="button" className="btn btn--primary"
-          disabled={!plan || loading || busy || added + updated + removed === 0} onClick={apply}>
+          disabled={!plan || loading || busy || added + updated + removed === 0} onClick={() => setConfirming(true)}>
           {busy ? 'กำลังบันทึก…' : `บันทึก (ใหม่ ${added} · อัปเดต ${updated} · ลบ ${removed})`}
         </button>
       </div>
+      {confirming && plan && (
+        <ConfirmDialog title={`ยืนยันบันทึก Job Estimate จาก BC`} okLabel="ยืนยันบันทึก" busy={busy}
+          onConfirm={apply} onCancel={() => setConfirming(false)}>
+          <p style={{ margin: 0, textAlign: 'center' }}>Job <b>{plan.jobNo}</b></p>
+          <ul className="confirm-list">
+            <li><span>เพิ่มรายการ Budget ใหม่</span><b>{added.toLocaleString()} รายการ</b></li>
+            <li><span>อัปเดตรายการ BC เดิม</span><b>{updated.toLocaleString()} รายการ</b></li>
+            {plan.removed.length > 0 && (
+              <li className="confirm-list__danger">
+                <span>ลบรายการ BC ที่ไม่มีใน BC แล้ว</span><b>{plan.removed.length.toLocaleString()} รายการ</b>
+              </li>
+            )}
+            {replaceManual && manualCount > 0 && (
+              <li className="confirm-list__danger">
+                <span>ลบ Budget ที่บันทึกเอง</span><b>{manualCount.toLocaleString()} รายการ</b>
+              </li>
+            )}
+          </ul>
+          {replaceManual && manualCount > 0 && (
+            <p className="confirm-note confirm-note--danger">รายการที่ลบแล้วกู้คืนไม่ได้</p>
+          )}
+          {!replaceManual && manualCount > 0 && (
+            <p className="confirm-note">
+              เก็บ Budget ที่บันทึกเองไว้ {manualCount.toLocaleString()} รายการ — Budget จะนับซ้ำกับรายการจาก BC
+            </p>
+          )}
+        </ConfirmDialog>
+      )}
     </Modal>
   );
 }

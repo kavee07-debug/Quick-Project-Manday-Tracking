@@ -7,6 +7,7 @@ import { Modal } from './Modal';
 import { ProgressBar } from './ProgressBar';
 import { StatusBadge } from './StatusBadge';
 import { ProjectFormFields } from './ProjectFormFields';
+import { askConfirm } from './ConfirmDialog';
 
 function money(n: number) {
   return n.toLocaleString(undefined, { maximumFractionDigits: 0 });
@@ -61,7 +62,7 @@ export function ProjectTab({ project, onChanged }: { project: Project; onChanged
   }
 
   async function remove() {
-    if (!confirm(`ลบโปรเจกต์ ${project.code}? (ข้อมูล task และ manday จะถูกลบด้วย)`)) return;
+    if (!await askConfirm(`ลบโปรเจกต์ ${project.code}? (ข้อมูล task และ manday จะถูกลบด้วย)`)) return;
     try {
       await api.del(`/projects/${project.projectId}`);
       navigate('/projects');

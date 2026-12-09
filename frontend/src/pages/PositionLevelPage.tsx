@@ -6,6 +6,7 @@ import { useAuth } from '../auth/AuthContext';
 import { Modal } from '../components/Modal';
 import { PositionBadge } from '../components/PositionBadge';
 import { RefreshButton } from '../components/RefreshButton';
+import { askConfirm } from '../components/ConfirmDialog';
 import './BillingPage.scss';
 
 /**
@@ -57,7 +58,7 @@ export default function PositionLevelPage() {
 
   async function remove(l: PositionLevel) {
     const years = Object.keys(l.targets).length;
-    if (!window.confirm(`ลบ Level ${l.position} / ${l.code} (${l.name})?`
+    if (!await askConfirm(`ลบ Level ${l.position} / ${l.code} (${l.name})?`
       + (years > 0 ? `\nManday Target ของ Level นี้ ${years} ปีจะถูกลบด้วย` : ''))) return;
     setError(null);
     try {

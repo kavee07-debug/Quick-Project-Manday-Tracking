@@ -5,6 +5,7 @@ import { useAuth } from '../auth/AuthContext';
 import { Modal } from '../components/Modal';
 import { RoleBadge } from '../components/RoleBadge';
 import { RefreshButton } from '../components/RefreshButton';
+import { askConfirm } from '../components/ConfirmDialog';
 import './ResourcePage.scss';
 
 const empty: UserUpsert = { email: '', displayName: '', isActive: true, roles: ['User'] };
@@ -77,7 +78,7 @@ export default function UsersPage() {
   }
 
   async function deactivate(u: User) {
-    if (!confirm(`ปิดใช้งานผู้ใช้ "${u.email}"? (ผู้ใช้จะล็อกอินไม่ได้)`)) return;
+    if (!await askConfirm(`ปิดใช้งานผู้ใช้ "${u.email}"? (ผู้ใช้จะล็อกอินไม่ได้)`)) return;
     try {
       await api.del(`/users/${u.userId}`);
       await load();

@@ -5,6 +5,7 @@ import type { RevenueMonth, RevenueMonthCreate, RevenueMonthSetting } from '../a
 import { useAuth } from '../auth/AuthContext';
 import { Modal } from '../components/Modal';
 import { RefreshButton } from '../components/RefreshButton';
+import { askConfirm } from '../components/ConfirmDialog';
 import './RevenueMonthlyPage.scss';
 
 export const TH_MONTH = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
@@ -112,7 +113,7 @@ export default function RevenueMonthlyListPage() {
   }
 
   async function remove(m: RevenueMonth) {
-    if (!confirm(`ลบงวด ${periodLabel(m.periodYear, m.periodMonth)}? (ข้อมูลที่ import ไว้จะถูกลบด้วย)`)) return;
+    if (!await askConfirm(`ลบงวด ${periodLabel(m.periodYear, m.periodMonth)}? (ข้อมูลที่ import ไว้จะถูกลบด้วย)`)) return;
     try {
       await api.del(`/revenue-monthly/${m.revenueMonthId}`);
       await load();

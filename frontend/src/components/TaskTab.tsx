@@ -5,6 +5,7 @@ import { useAuth } from '../auth/AuthContext';
 import { Modal } from './Modal';
 import { ImportExportBar } from './ImportExportBar';
 import { TaskStatusBadge } from './TaskStatusBadge';
+import { askConfirm } from './ConfirmDialog';
 
 const empty: TaskUpsert = { name: '', description: '', status: 'Open', sortOrder: 0 };
 
@@ -59,7 +60,7 @@ export function TaskTab({ projectId, reloadKey }: { projectId: number; reloadKey
   }
 
   async function remove(t: TaskItem) {
-    if (!confirm(`ลบ task "${t.name}"? (manday ภายใต้ task จะถูกลบด้วย)`)) return;
+    if (!await askConfirm(`ลบ task "${t.name}"? (manday ภายใต้ task จะถูกลบด้วย)`)) return;
     try {
       await api.del(`/tasks/${t.taskId}`);
       await load();

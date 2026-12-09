@@ -5,6 +5,7 @@ import { useAuth } from '../auth/AuthContext';
 import { Modal } from '../components/Modal';
 import { ImportExportBar } from '../components/ImportExportBar';
 import { RefreshButton } from '../components/RefreshButton';
+import { askConfirm } from '../components/ConfirmDialog';
 import './ResourcePage.scss';
 
 const empty: CustomerUpsert = { code: '', name: '', isActive: true };
@@ -64,7 +65,7 @@ export default function CustomersPage() {
   }
 
   async function remove(c: Customer) {
-    if (!confirm(`ลบลูกค้า "${c.name}"?`)) return;
+    if (!await askConfirm(`ลบลูกค้า "${c.name}"?`)) return;
     try {
       await api.del(`/customers/${c.customerId}`);
       await load();

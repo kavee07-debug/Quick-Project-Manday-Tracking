@@ -7,6 +7,7 @@ import { Modal } from '../components/Modal';
 import { MeetingHeaderFields } from '../components/MeetingHeaderFields';
 import { StatusBadge } from '../components/StatusBadge';
 import { RefreshButton } from '../components/RefreshButton';
+import { askConfirm } from '../components/ConfirmDialog';
 import './MeetingPage.scss';
 
 const emptyForm = (): MeetingRecordUpsert => ({
@@ -211,7 +212,7 @@ export default function MeetingDetailPage() {
   }
 
   async function removeTopic(index: number) {
-    if (!meeting || !confirm('ลบหัวข้อนี้?')) return;
+    if (!meeting || !await askConfirm('ลบหัวข้อนี้?')) return;
     const next = parseTopics(meeting.otherTopics).filter((_, i) => i !== index);
     try {
       await saveTopics(next);
@@ -233,7 +234,7 @@ export default function MeetingDetailPage() {
   }
 
   async function closeMeeting() {
-    if (!confirm('ปิดการประชุมนี้? เมื่อปิดแล้วจะแก้ไขไม่ได้จนกว่าจะ Reopen')) return;
+    if (!await askConfirm('ปิดการประชุมนี้? เมื่อปิดแล้วจะแก้ไขไม่ได้จนกว่าจะ Reopen')) return;
     try {
       setMeeting(await api.post<MeetingRecord>(`/meetings/${meetingId}/close`, {}));
     } catch (err) {
@@ -274,7 +275,7 @@ export default function MeetingDetailPage() {
   }
 
   async function removeLine(l: MeetingLine) {
-    if (!confirm(`ลบ ${l.projectCode} ออกจากการประชุมนี้?`)) return;
+    if (!await askConfirm(`ลบ ${l.projectCode} ออกจากการประชุมนี้?`)) return;
     try {
       await api.del(`/meeting-lines/${l.meetingLineId}`);
       await loadLines();

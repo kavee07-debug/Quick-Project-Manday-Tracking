@@ -3,6 +3,7 @@ import { api, ApiError } from '../api/client';
 import type { MasterItem, MasterItemFetchResult } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
 import { RefreshButton } from '../components/RefreshButton';
+import { askConfirm } from '../components/ConfirmDialog';
 import './ResourcePage.scss';
 
 export default function MasterItemsPage() {
@@ -55,7 +56,7 @@ export default function MasterItemsPage() {
   }
 
   async function remove(item: MasterItem) {
-    if (!confirm(`ลบ Item "${item.number}"?`)) return;
+    if (!await askConfirm(`ลบ Item "${item.number}"?`)) return;
     try {
       await api.del(`/master-items/${item.itemId}`);
       await load();

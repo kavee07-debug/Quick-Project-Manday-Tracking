@@ -8,6 +8,7 @@ import { AutoBillingEstimateModal } from './AutoBillingEstimateModal';
 import { JobEstimateModal } from './JobEstimateModal';
 import { PositionBadge } from './PositionBadge';
 import { TaskStatusBadge } from './TaskStatusBadge';
+import { askConfirm } from './ConfirmDialog';
 import './EstimateActualTab.scss';
 
 const ALL_TYPES: EntryType[] = ['Budget', 'Actual', 'Adjust'];
@@ -174,7 +175,7 @@ export function EstimateActualTab({ projectId, projectCode, projectRevenue, proj
   }
 
   async function remove(entry: MandayEntry) {
-    if (!confirm('ลบรายการ manday นี้?')) return;
+    if (!await askConfirm('ลบรายการ manday นี้?')) return;
     try {
       await api.del(`/mandays/${entry.mandayEntryId}`);
       await load();

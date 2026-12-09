@@ -6,6 +6,7 @@ import { useAuth } from '../auth/AuthContext';
 import { Modal } from '../components/Modal';
 import { MeetingHeaderFields } from '../components/MeetingHeaderFields';
 import { RefreshButton } from '../components/RefreshButton';
+import { askConfirm } from '../components/ConfirmDialog';
 import './MeetingPage.scss';
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -91,7 +92,7 @@ export default function MeetingListPage() {
   }
 
   async function remove(m: MeetingRecord) {
-    if (!confirm(`ลบการประชุม "${m.topic}"? (รายการ project ในการประชุมจะถูกลบด้วย)`)) return;
+    if (!await askConfirm(`ลบการประชุม "${m.topic}"? (รายการ project ในการประชุมจะถูกลบด้วย)`)) return;
     try {
       await api.del(`/meetings/${m.meetingId}`);
       await load();

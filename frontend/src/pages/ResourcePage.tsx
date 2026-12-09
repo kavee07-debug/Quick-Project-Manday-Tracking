@@ -5,6 +5,7 @@ import { useAuth } from '../auth/AuthContext';
 import { Modal } from '../components/Modal';
 import { PositionBadge } from '../components/PositionBadge';
 import { RefreshButton } from '../components/RefreshButton';
+import { askConfirm } from '../components/ConfirmDialog';
 import './ResourcePage.scss';
 
 const empty: ResourceUpsert = { code: '', name: '', position: '', isActive: true, positionLevelCode: '' };
@@ -89,7 +90,7 @@ export default function ResourcePage() {
   }
 
   async function remove(r: Resource) {
-    if (!confirm(`ลบ resource "${r.name}"?`)) return;
+    if (!await askConfirm(`ลบ resource "${r.name}"?`)) return;
     try {
       await api.del(`/resources/${r.resourceId}`);
       await load();
