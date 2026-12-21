@@ -666,6 +666,8 @@ export interface RevenueAllocateJob {
   /** BC Job Planning Cost Estimate total (Resource lines); null with costError when unavailable. */
   estimateCost?: number | null; costError?: string | null;
   projectId?: number | null; defaultPeople: RevenueAllocatePerson[];
+  /** A hand-keyed Revenue Monthly line: current = % last month, target = % this month (or what its Amount means). */
+  isManual?: boolean;
 }
 export interface RevenueAllocateResource { resourceId: number; code: string; name: string; position?: string | null; isActive: boolean }
 export interface RevenueAllocateSource {
@@ -674,7 +676,11 @@ export interface RevenueAllocateSource {
   /** Saved set-up (PUT/DELETE /revenue-monthly/{id}/allocate-manday/plan); null = defaults. */
   savedPlan?: RevenueAllocatePlan | null;
 }
-export interface RevenueAllocatePlanJob { jobNo: string; included: boolean; people: RevenueAllocatePerson[] }
+export interface RevenueAllocatePlanJob {
+  jobNo: string; included: boolean; people: RevenueAllocatePerson[];
+  /** Typed-in estimate cost for a job BC has no Job Planning Cost Estimate for. */
+  estimateCost?: number | null;
+}
 export interface RevenueAllocatePlan {
   startDate?: string | null; endDate?: string | null; jobs: RevenueAllocatePlanJob[]; updatedAt: string; updatedBy?: string | null;
 }

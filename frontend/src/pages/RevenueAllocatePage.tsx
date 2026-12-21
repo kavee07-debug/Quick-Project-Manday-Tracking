@@ -25,8 +25,10 @@ const todayIso = () => {
   return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
 };
 // Compact fingerprint of the editable set-up, to tell unsaved changes.
-const planKey = (start: string, end: string, included: Record<string, boolean>, people: Record<string, RevenueAllocatePerson[]>) =>
-  JSON.stringify([start, end, Object.entries(included).sort(), Object.entries(people).sort()]);
+const planKey = (start: string, end: string, included: Record<string, boolean>, people: Record<string, RevenueAllocatePerson[]>,
+  costs: Record<string, number | null>) =>
+  JSON.stringify([start, end, Object.entries(included).sort(), Object.entries(people).sort(),
+    Object.entries(costs).filter(([, v]) => v != null).sort()]);
 
 /** % input that commits on blur / Enter, so the others are rebalanced once — not on every keystroke. */
 function ShareInput({ value, onCommit }: { value: number; onCommit: (v: number) => void }) {
@@ -42,6 +44,31 @@ function ShareInput({ value, onCommit }: { value: number; onCommit: (v: number) 
       onChange={(e) => setText(e.target.value)} onBlur={commit}
       onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
   );
+}
+
+/** Estimate cost typed in for a job BC has none for; commits on blur / Enter, empty = not set. */
+function CostInput({ value, onCommit }: { value: number | null; onCommit: (v: number | null) => void }) {
+  const [text, setText] = useState(value != null ? String(value) : '');
+  useEffect(() => { setText(value != null ? String(value) : ''); }, [value]);
+  const commit = () => {
+    const raw = text.replace(/,/g, '').trim();
+    if (raw === '') { if (value != null) onCommit(null); return; }
+    const v = Number(raw);
+    if (Number.isNaN(v) || v <= 0) { setText(value != null ? String(value) : ''); return; }
+    if (v !== value) onCommit(Math.round(v * 100) / 100);
+  };
+  return (
+    <input className="input ralloc__cost" inputMode="decimal" placeholder="ต้นทุน (บาท)" value={text}
+      onChange={(e) => setText(e.target.value)} onBlur={commit}
+      onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
+  );
+}
+
+/** Remaining capacity of a person in the range: green when they can still take more, muted 0 when full. */
+function FreeCell({ free }: { free: number }) {
+  return free > 0
+    ? <b className="ralloc__free">{free.toLocaleString(undefined, { maximumFractionDigits: 3 })}</b>
+    : <span className="muted">0</span>;
 }
 
 const lastDayOf = (y: number, m: number) => `${y}-${String(m).padStart(2, '0')}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`;
@@ -62,6 +89,8 @@ export default function RevenueAllocatePage() {
   const [end, setEnd] = useState('');
   const [people, setPeople] = useState<Record<string, RevenueAllocatePerson[]>>({});
   const [included, setIncluded] = useState<Record<string, boolean>>({});
+  // Estimate cost typed in for jobs BC has no Job Planning Cost Estimate for (e.g. hand-keyed lines).
+  const [costOverride, setCostOverride] = useState<Record<string, number | null>>({});
   const [exporting, setExporting] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -74,17 +103,20 @@ export default function RevenueAllocatePage() {
       const s = await api.get<RevenueAllocateSource>(`/revenue-monthly/${id}/allocate-manday`);
       const saved = new Map((s.savedPlan?.jobs ?? []).map((j) => [j.jobNo, j]));
       const nextPeople = Object.fromEntries(s.jobs.map((j) => [j.jobNo, saved.get(j.jobNo)?.people ?? j.defaultPeople]));
+      const nextCosts = Object.fromEntries(s.jobs.filter((j) => j.estimateCost == null)
+        .map((j) => [j.jobNo, saved.get(j.jobNo)?.estimateCost ?? null]));
       const nextIncluded = Object.fromEntries(s.jobs.map((j) => [j.jobNo,
-        j.estimateCost != null && (saved.get(j.jobNo)?.included ?? true)]));
+        (j.estimateCost ?? nextCosts[j.jobNo]) != null && (saved.get(j.jobNo)?.included ?? true)]));
       const last = lastDayOf(s.periodYear, s.periodMonth);
       const nextStart = s.savedPlan?.startDate ?? todayIso();
       const nextEnd = s.savedPlan?.endDate ?? (last >= nextStart ? last : nextStart);
       setSrc(s);
       setPeople(nextPeople);
       setIncluded(nextIncluded);
+      setCostOverride(nextCosts);
       setStart(nextStart);
       setEnd(nextEnd);
-      setSavedKey(planKey(nextStart, nextEnd, nextIncluded, nextPeople));
+      setSavedKey(planKey(nextStart, nextEnd, nextIncluded, nextPeople, nextCosts));
       setError(null);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'โหลดข้อมูลไม่สำเร็จ');
@@ -100,12 +132,21 @@ export default function RevenueAllocatePage() {
   const resources = useMemo(() => src?.resources ?? [], [src]);
   const activeResources = useMemo(() => resources.filter((r) => r.isActive), [resources]);
 
+  // Jobs with the typed-in estimate cost filled in where BC has none.
+  const jobs = useMemo(() => (src?.jobs ?? []).map((j) => (j.estimateCost != null || costOverride[j.jobNo] == null
+    ? j : { ...j, estimateCost: costOverride[j.jobNo], costError: null })), [src, costOverride]);
+
   const result = useMemo(
-    () => (src ? calculate(src.jobs, people, included, resources, rateByPosition, start, end) : null),
-    [src, people, included, resources, rateByPosition, start, end]);
+    () => (src ? calculate(jobs, people, included, resources, rateByPosition, start, end) : null),
+    [src, jobs, people, included, resources, rateByPosition, start, end]);
+
+  // MD a person can still take in the range: working days − what the plan already puts on them.
+  const freeOf = (resourceId: number) => (result
+    ? Math.max(0, Math.round((result.days.length - Object.values(result.dayTotals[resourceId] ?? {}).reduce((s, v) => s + v, 0)) * 1000) / 1000)
+    : 0);
 
   const setJobPeople = (jobNo: string, list: RevenueAllocatePerson[]) => setPeople((p) => ({ ...p, [jobNo]: list }));
-  const dirty = !!src && planKey(start, end, included, people) !== savedKey;
+  const dirty = !!src && planKey(start, end, included, people, costOverride) !== savedKey;
 
   async function savePlan() {
     if (!src) return;
@@ -114,9 +155,10 @@ export default function RevenueAllocatePage() {
     try {
       await api.put(`/revenue-monthly/${id}/allocate-manday/plan`, {
         startDate: start || null, endDate: end || null,
-        jobs: src.jobs.map((j) => ({ jobNo: j.jobNo, included: !!included[j.jobNo], people: people[j.jobNo] ?? [] })),
+        jobs: src.jobs.map((j) => ({ jobNo: j.jobNo, included: !!included[j.jobNo], people: people[j.jobNo] ?? [],
+          estimateCost: j.estimateCost == null ? costOverride[j.jobNo] ?? null : null })),
       });
-      setSavedKey(planKey(start, end, included, people));
+      setSavedKey(planKey(start, end, included, people, costOverride));
       setMessage('บันทึกแผนแล้ว');
       const s = await api.get<RevenueAllocateSource>(`/revenue-monthly/${id}/allocate-manday`);
       setSrc((cur) => (cur ? { ...cur, savedPlan: s.savedPlan } : s));
@@ -149,10 +191,13 @@ export default function RevenueAllocatePage() {
         { header: 'Manday', kind: 'Manday', sum: true },
         ...result.days.map((d): TableExportColumn => ({ header: `${dayHead(d).wd} ${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`, kind: 'Manday', sum: true })),
         { header: 'ลงไม่ครบ (MD)', kind: 'Manday', sum: true },
+        { header: 'ลงได้อีก (MD)', kind: 'Manday', sum: true },
       ];
-      const rows = result.rows.map((r) => [
+      // 'ลงได้อีก' is per person — written once, on the person's last row.
+      const rows = result.rows.map((r, i) => [
         r.name, r.position ?? '', r.jobNo, r.jobName ?? '', r.manday,
         ...result.days.map((d) => r.perDay[d] ?? null), r.unallocated || null,
+        result.rows[i + 1]?.resourceId !== r.resourceId ? freeOf(r.resourceId) : null,
       ]);
       const note = `Allocate Manday to Est. Revenue — งวด ${periodLabel(src.periodYear, src.periodMonth)} · ช่วง ${start} ถึง ${end}`
         + ` (จันทร์–ศุกร์ ${result.days.length} วัน)`;
@@ -191,7 +236,7 @@ export default function RevenueAllocatePage() {
         </div>
       </div>
       <p className="muted ralloc__hint">
-        คำนวณเฉพาะ Job ที่แก้ <b>% Act. แบบ Manual</b> สูงกว่า % ปัจจุบัน ·
+        คำนวณ Job ที่แก้ <b>% Act. แบบ Manual</b> สูงกว่า % ปัจจุบัน และ<b>บรรทัดที่เพิ่มเอง</b> (% เดือนก่อน → % เดือนนี้) ·
         {' '}ต้นทุนที่ต้องลงเพิ่ม = (% Est. − % ปัจจุบัน) × ต้นทุนประมาณการจาก BC (Job Planning Cost Estimate, Resource) ·
         {' '}Manday = ต้นทุนส่วนของแต่ละคน ÷ <Link to="/position-cost-rates">Unit Cost Rate ตามตำแหน่ง</Link> (ปัดขึ้นทีละ 1 ชม. = 0.125 MD) ·
         {' '}ลงวันจันทร์–ศุกร์ คนละไม่เกิน 1 MD/วัน เรียง Job จากวันแรก
@@ -220,7 +265,7 @@ export default function RevenueAllocatePage() {
 
       {src.jobs.length === 0 && (
         <div className="card ralloc__empty">
-          ไม่มี Job ที่แก้ % Act. แบบ Manual สูงกว่า % ปัจจุบันในงวดนี้ — แก้ % ในหน้า
+          ไม่มี Job ที่แก้ % Act. แบบ Manual สูงกว่า % ปัจจุบัน หรือบรรทัดที่เพิ่มเองในงวดนี้ — แก้ % หรือเพิ่มบรรทัดในหน้า
           {' '}<Link to={`/revenue-monthly/${id}`}>Revenue Monthly</Link> ก่อน
         </div>
       )}
@@ -232,7 +277,7 @@ export default function RevenueAllocatePage() {
       )}
 
       {/* ---- Jobs and who works on them ---- */}
-      {result && src.jobs.map((job) => {
+      {result && jobs.map((job) => {
         const jc = result.jobs.find((x) => x.job.jobNo === job.jobNo);
         const list = people[job.jobNo] ?? [];
         const on = !!included[job.jobNo];
@@ -245,6 +290,9 @@ export default function RevenueAllocatePage() {
                   onChange={(e) => setIncluded((x) => ({ ...x, [job.jobNo]: e.target.checked }))} />
                 <b>{job.jobNo}</b> <span>{job.jobName}</span>
                 {job.customer && <span className="muted"> · {job.customer}</span>}
+                {job.isManual && (
+                  <span className="badge badge--orange" title="บรรทัดที่เพิ่มเองในหน้า Revenue Monthly — % ปัจจุบัน = % เดือนก่อน, % Est. = % เดือนนี้">เพิ่มเอง</span>
+                )}
               </label>
               {job.projectId
                 ? <Link className="muted" to={`/projects/${job.projectId}`}>เปิดโปรเจกต์ →</Link>
@@ -255,7 +303,17 @@ export default function RevenueAllocatePage() {
               <div><span>% ปัจจุบัน → % Est.</span><b>{pct(job.currentAct)} → {pct(job.targetAct)}</b></div>
               <div><span>Revenue ที่ต้องเพิ่ม</span><b>{money(job.revenueGap)}</b></div>
               <div><span>ต้นทุนประมาณการ (BC)</span>
-                <b>{job.estimateCost != null ? money(job.estimateCost) : <span className="error-text">{job.costError ?? '—'}</span>}</b></div>
+                {src.jobs.find((x) => x.jobNo === job.jobNo)?.estimateCost != null
+                  ? <b>{money(job.estimateCost)}</b>
+                  : (
+                    <>
+                      <span className="error-text ralloc__costerr">{src.jobs.find((x) => x.jobNo === job.jobNo)?.costError ?? 'ไม่มีใน BC'} — ระบุเอง:</span>
+                      <CostInput value={costOverride[job.jobNo] ?? null} onCommit={(v) => {
+                        setCostOverride((x) => ({ ...x, [job.jobNo]: v }));
+                        setIncluded((x) => ({ ...x, [job.jobNo]: v != null }));
+                      }} />
+                    </>
+                  )}</div>
               <div><span>ต้นทุนที่ต้องลงเพิ่ม</span><b>{jc?.costGap != null ? money(jc.costGap) : '—'}</b></div>
               <div><span>Manday รวม</span><b>{jc ? md(jc.mandayTotal) : '—'}</b></div>
             </div>
@@ -345,6 +403,7 @@ export default function RevenueAllocatePage() {
                     return <th key={d} className={`num ralloc__day${h.wd === 'จ' ? ' ralloc__day--mon' : ''}`}>{h.wd}<br />{h.date}</th>;
                   })}
                   <th className="num">ลงไม่ครบ</th>
+                  <th className="num" title="Manday ที่คนนี้ยังรับเพิ่มได้ในช่วงวันที่ (วันทำงาน − ที่ลงแล้ว)">ลงได้อีก</th>
                 </tr>
               </thead>
               <tbody>
@@ -365,6 +424,7 @@ export default function RevenueAllocatePage() {
                           <td key={d} className={`num ralloc__cell${r.perDay[d] ? ' ralloc__cell--on' : ''}`}>{r.perDay[d] ? md(r.perDay[d]) : ''}</td>
                         ))}
                         <td className={`num ${r.unallocated ? 'error-text' : 'muted'}`}>{r.unallocated ? md(r.unallocated) : ''}</td>
+                        <td className="num">{personRows.length === 1 && <FreeCell free={freeOf(r.resourceId)} />}</td>
                       </tr>
                       {lastOfPerson && personRows.length > 1 && (
                         <tr className="ralloc__total">
@@ -376,6 +436,7 @@ export default function RevenueAllocatePage() {
                             return <td key={d} className="num">{v ? md(v) : ''}</td>;
                           })}
                           <td></td>
+                          <td className="num"><FreeCell free={freeOf(r.resourceId)} /></td>
                         </tr>
                       )}
                     </Fragment>

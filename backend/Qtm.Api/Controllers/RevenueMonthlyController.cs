@@ -646,7 +646,8 @@ public class RevenueMonthlyController(
 
     /// <summary>
     /// Source data for "Calculate Allocate Manday": every job of the period whose % Act. was
-    /// corrected by hand (Curr snapshot) ABOVE the imported % — the corrected % is the Est. Revenue.
+    /// corrected by hand (Curr snapshot) ABOVE the imported % — the corrected % is the Est. Revenue —
+    /// plus every hand-keyed line whose % this month is above last month's (IsManual).
     /// For each job: the revenue still to recognise, the BC Job Planning Cost Estimate total
     /// (Resource lines' Total Cost — the base the % Act. Timesheet progress is measured against),
     /// and the default people = the resources on the local project's Budget rows, shared by their
@@ -661,12 +662,36 @@ public class RevenueMonthlyController(
         var month = await db.RevenueMonths.FirstOrDefaultAsync(m => m.RevenueMonthId == id, ct);
         if (month is null) return NotFound(new { message = "ไม่พบงวดที่ระบุ" });
 
+        // Imported jobs whose % Act. was corrected by hand above the imported %.
         var edited = (await db.RevenueMonthSnapshots
                 .Where(s => s.RevenueMonthId == id && s.Side == SideCurr && s.OverrideProgressAct != null)
                 .ToListAsync(ct))
             .Where(s => s.OverrideProgressAct > (s.ProgressAct ?? 0m))
-            .OrderBy(s => s.JobNo, StringComparer.OrdinalIgnoreCase)
+            .Select(s =>
+            {
+                var current = s.ProgressAct ?? 0m;
+                var target = s.OverrideProgressAct!.Value;
+                var gap = s.Revenue is decimal v ? Math.Round((target - current) / 100m * v, 2, MidpointRounding.AwayFromZero) : 0m;
+                return new AllocCandidate(s.JobNo, s.JobName, s.Customer, s.Revenue, current, target, gap, false);
+            })
             .ToList();
+
+        // Hand-keyed lines ("+ เพิ่มบรรทัด"): from % last month to % this month. An explicit Amount wins
+        // over the % (as on the Revenue Monthly screen), so the target % is the one that Amount means.
+        var taken = edited.Select(e => e.JobNo).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var m in (await db.RevenueMonthManualLines.Where(x => x.RevenueMonthId == id).ToListAsync(ct))
+                     .OrderBy(x => x.JobNo, StringComparer.OrdinalIgnoreCase))
+        {
+            if (!taken.Add(m.JobNo)) continue;   // the job is already listed (imported, or a duplicate line)
+            var current = m.PrevProgress ?? 0m;
+            var gap = m.Amount ?? (m.Revenue is decimal v ? Math.Round(((m.CurrProgress ?? 0m) - current) / 100m * v, 2, MidpointRounding.AwayFromZero) : 0m);
+            var target = m.Amount is decimal a && m.Revenue is decimal rv && rv > 0
+                ? Math.Round(current + a / rv * 100m, 4, MidpointRounding.AwayFromZero)
+                : m.CurrProgress ?? 0m;
+            if (target <= current || gap <= 0) continue;
+            edited.Add(new AllocCandidate(m.JobNo, m.JobName, m.Customer, m.Revenue, current, target, gap, true));
+        }
+        edited = [.. edited.OrderBy(e => e.JobNo, StringComparer.OrdinalIgnoreCase)];
 
         // Estimate cost per job from BC — one token, one call per job; a failure is reported per job.
         var costs = new Dictionary<string, (decimal? Cost, string? Error)>(StringComparer.OrdinalIgnoreCase);
@@ -707,16 +732,13 @@ public class RevenueMonthlyController(
             .Where(x => x.Manday > 0)
             .GroupBy(x => x.ProjectId).ToDictionary(g => g.Key, g => g.ToList());
 
-        var jobs = edited.Select(snap =>
+        var jobs = edited.Select(c =>
         {
-            var current = snap.ProgressAct ?? 0m;
-            var target = snap.OverrideProgressAct!.Value;
-            var revenueGap = snap.Revenue is decimal v ? Math.Round((target - current) / 100m * v, 2, MidpointRounding.AwayFromZero) : 0m;
-            var (cost, error) = costs.GetValueOrDefault(snap.JobNo);
-            int? projectId = projects.TryGetValue(snap.JobNo, out var pid) ? pid : null;
+            var (cost, error) = costs.GetValueOrDefault(c.JobNo);
+            int? projectId = projects.TryGetValue(c.JobNo, out var pid) ? pid : null;
             var people = projectId is int p && budget.TryGetValue(p, out var rows) ? SharesOf(rows.Select(r => (r.ResourceId, r.Manday))) : [];
-            return new RevenueAllocateJob(snap.JobNo, snap.JobName, snap.Customer, snap.Revenue, current, target,
-                revenueGap, cost, error, projectId, people);
+            return new RevenueAllocateJob(c.JobNo, c.JobName, c.Customer, c.Revenue, c.Current, c.Target,
+                c.RevenueGap, cost, error, projectId, people, c.IsManual);
         }).ToArray();
 
         var resources = await db.Resources.OrderBy(r => r.Name)
@@ -753,6 +775,8 @@ public class RevenueMonthlyController(
             return BadRequest(new { message = "End Date ต้องไม่ก่อน Start Date" });
         if (req.Jobs.Length > 1000 || req.Jobs.Any(j => string.IsNullOrWhiteSpace(j.JobNo) || (j.People?.Length ?? 0) > 200))
             return BadRequest(new { message = "ข้อมูลแผนไม่ถูกต้อง" });
+        if (req.Jobs.Any(j => j.EstimateCost is decimal c && (c < 0 || c > 999_999_999_999m)))
+            return BadRequest(new { message = "ต้นทุนประมาณการต้องไม่ติดลบ" });
         if (req.Jobs.SelectMany(j => j.People ?? []).Any(p => p.SharePct < 0 || p.SharePct > 100))
             return BadRequest(new { message = "สัดส่วนต้องอยู่ระหว่าง 0–100%" });
         var ids = req.Jobs.SelectMany(j => j.People ?? []).Select(p => p.ResourceId).Distinct().ToList();
@@ -760,7 +784,8 @@ public class RevenueMonthlyController(
             return BadRequest(new { message = "มี Resource ที่ไม่พบในระบบ" });
 
         var jobs = req.Jobs.Select(j => new RevenueAllocatePlanJob(j.JobNo.Trim(), j.Included,
-            (j.People ?? []).Select(p => p with { SharePct = Math.Round(p.SharePct, 2, MidpointRounding.AwayFromZero) }).ToArray())).ToArray();
+            (j.People ?? []).Select(p => p with { SharePct = Math.Round(p.SharePct, 2, MidpointRounding.AwayFromZero) }).ToArray(),
+            j.EstimateCost is decimal c && c > 0 ? Math.Round(c, 2, MidpointRounding.AwayFromZero) : null)).ToArray();
         var row = await db.RevenueAllocatePlans.FindAsync(id);
         if (row is null) { row = new RevenueAllocatePlan { RevenueMonthId = id }; db.RevenueAllocatePlans.Add(row); }
         row.StartDate = req.StartDate;
@@ -783,6 +808,10 @@ public class RevenueMonthlyController(
         await db.SaveChangesAsync();
         return NoContent();
     }
+
+    // A job Allocate Manday works on — imported (corrected % Act.) or hand-keyed.
+    private sealed record AllocCandidate(string JobNo, string? JobName, string? Customer, decimal? Revenue,
+        decimal Current, decimal Target, decimal RevenueGap, bool IsManual);
 
     // Budget manday -> % shares (2 dp) that add up to exactly 100; the rounding remainder goes to the largest.
     private static RevenueAllocatePerson[] SharesOf(IEnumerable<(int ResourceId, decimal Manday)> rows)

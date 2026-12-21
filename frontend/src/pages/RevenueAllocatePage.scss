@@ -108,3 +108,6 @@
   font-size: var(--font-size-sm);
   color: var(--color-text-muted, #6b7280);
 }
+.ralloc__free { color: var(--color-success); }
+.ralloc__costerr { display: block; font-size: var(--font-size-sm); }
+.ralloc__cost { width: 100%; margin-top: 2px; text-align: right; }
