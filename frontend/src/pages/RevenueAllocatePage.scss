@@ -92,3 +92,8 @@
   &__first td { border-top: 2px solid var(--color-border); }
   &__total td { background: var(--color-bg); font-weight: var(--font-weight-medium); }
 }
+
+.ralloc__ok { margin: 0; color: var(--color-success); font-weight: var(--font-weight-medium); }
+.ralloc__saved { margin: 0; }
+.ralloc__dirty { color: var(--color-warning); }
+

@@ -57,6 +57,7 @@ public class QtmDbContext(DbContextOptions<QtmDbContext> options, DbSettingsProv
     public DbSet<PositionLevel> PositionLevels => Set<PositionLevel>();
     public DbSet<PositionLevelTarget> PositionLevelTargets => Set<PositionLevelTarget>();
     public DbSet<PositionCostRate> PositionCostRates => Set<PositionCostRate>();
+    public DbSet<RevenueAllocatePlan> RevenueAllocatePlans => Set<RevenueAllocatePlan>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -400,6 +401,15 @@ public class QtmDbContext(DbContextOptions<QtmDbContext> options, DbSettingsProv
             e.Property(x => x.Year).ValueGeneratedNever();
             e.Property(x => x.Rate).HasColumnType("decimal(18,2)");
             e.Property(x => x.UpdatedBy).HasMaxLength(200);
+        });
+
+        b.Entity<RevenueAllocatePlan>(e =>
+        {
+            e.ToTable("RevenueAllocatePlan");
+            e.HasKey(x => x.RevenueMonthId);
+            e.Property(x => x.RevenueMonthId).ValueGeneratedNever();
+            e.Property(x => x.UpdatedBy).HasMaxLength(200);
+            e.HasOne<RevenueMonth>().WithOne().HasForeignKey<RevenueAllocatePlan>(x => x.RevenueMonthId).OnDelete(DeleteBehavior.Cascade);
         });
 
         b.Entity<PositionCostRate>(e =>

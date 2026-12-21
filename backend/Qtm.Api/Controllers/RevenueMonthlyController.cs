@@ -726,7 +726,62 @@ public class RevenueMonthlyController(
             ? new PositionCostRateDto(pos, r.UnitCostRate, r.UpdatedAt, r.UpdatedBy)
             : new PositionCostRateDto(pos, null, null, null)).ToArray();
 
-        return Ok(new RevenueAllocateSourceDto(month.RevenueMonthId, month.PeriodYear, month.PeriodMonth, jobs, resources, rateDtos));
+        var plan = await db.RevenueAllocatePlans.FirstOrDefaultAsync(x => x.RevenueMonthId == id, ct);
+        return Ok(new RevenueAllocateSourceDto(month.RevenueMonthId, month.PeriodYear, month.PeriodMonth, jobs, resources, rateDtos,
+            plan is null ? null : ToPlanDto(plan)));
+    }
+
+    private static RevenueAllocatePlanDto ToPlanDto(RevenueAllocatePlan p)
+    {
+        RevenueAllocatePlanJob[] jobs;
+        try { jobs = JsonSerializer.Deserialize<RevenueAllocatePlanJob[]>(p.PayloadJson, ArchiveJson) ?? []; }
+        catch (JsonException) { jobs = []; }
+        return new RevenueAllocatePlanDto(p.StartDate, p.EndDate, jobs, p.UpdatedAt, p.UpdatedBy);
+    }
+
+    /// <summary>
+    /// Saves the Allocate Manday set-up of the period — date range and, per job, included + people
+    /// and their % — exactly as on screen (a % total other than 100 is allowed: work in progress).
+    /// </summary>
+    [HttpPut("{id:int}/allocate-manday/plan")]
+    [Authorize(Roles = Roles.Managers)]
+    public async Task<ActionResult<RevenueAllocatePlanDto>> SaveAllocatePlan(int id, RevenueAllocatePlanUpsert req)
+    {
+        if (!await db.RevenueMonths.AnyAsync(m => m.RevenueMonthId == id)) return NotFound(new { message = "ไม่พบงวดที่ระบุ" });
+        if (req?.Jobs is null) return BadRequest(new { message = "ไม่มีข้อมูลแผน" });
+        if (req.StartDate is DateOnly s && req.EndDate is DateOnly e && e < s)
+            return BadRequest(new { message = "End Date ต้องไม่ก่อน Start Date" });
+        if (req.Jobs.Length > 1000 || req.Jobs.Any(j => string.IsNullOrWhiteSpace(j.JobNo) || (j.People?.Length ?? 0) > 200))
+            return BadRequest(new { message = "ข้อมูลแผนไม่ถูกต้อง" });
+        if (req.Jobs.SelectMany(j => j.People ?? []).Any(p => p.SharePct < 0 || p.SharePct > 100))
+            return BadRequest(new { message = "สัดส่วนต้องอยู่ระหว่าง 0–100%" });
+        var ids = req.Jobs.SelectMany(j => j.People ?? []).Select(p => p.ResourceId).Distinct().ToList();
+        if (ids.Count > 0 && await db.Resources.CountAsync(r => ids.Contains(r.ResourceId)) != ids.Count)
+            return BadRequest(new { message = "มี Resource ที่ไม่พบในระบบ" });
+
+        var jobs = req.Jobs.Select(j => new RevenueAllocatePlanJob(j.JobNo.Trim(), j.Included,
+            (j.People ?? []).Select(p => p with { SharePct = Math.Round(p.SharePct, 2, MidpointRounding.AwayFromZero) }).ToArray())).ToArray();
+        var row = await db.RevenueAllocatePlans.FindAsync(id);
+        if (row is null) { row = new RevenueAllocatePlan { RevenueMonthId = id }; db.RevenueAllocatePlans.Add(row); }
+        row.StartDate = req.StartDate;
+        row.EndDate = req.EndDate;
+        row.PayloadJson = JsonSerializer.Serialize(jobs, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        row.UpdatedAt = DateTime.UtcNow;
+        row.UpdatedBy = CurrentUser();
+        await db.SaveChangesAsync();
+        return Ok(ToPlanDto(row));
+    }
+
+    /// <summary>Drops the saved set-up — the screen goes back to the defaults (people from Budget).</summary>
+    [HttpDelete("{id:int}/allocate-manday/plan")]
+    [Authorize(Roles = Roles.Managers)]
+    public async Task<IActionResult> DeleteAllocatePlan(int id)
+    {
+        var row = await db.RevenueAllocatePlans.FindAsync(id);
+        if (row is null) return NotFound();
+        db.RevenueAllocatePlans.Remove(row);
+        await db.SaveChangesAsync();
+        return NoContent();
     }
 
     // Budget manday -> % shares (2 dp) that add up to exactly 100; the rounding remainder goes to the largest.

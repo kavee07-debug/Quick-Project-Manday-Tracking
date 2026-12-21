@@ -155,3 +155,38 @@ export function equalShares(ids: number[]): RevenueAllocatePerson[] {
   shares[0].sharePct = round2(100 - each * (ids.length - 1));
   return shares;
 }
+
+
+// Spread 	otal % over the people in proportion to weights (equal when all weights are 0),
+// 2 dp, the rounding remainder on the largest share — the result adds up to 	otal exactly.
+function spread(ids: number[], weights: number[], total: number): number[] {
+  if (ids.length === 0) return [];
+  const sum = weights.reduce((s, w) => s + w, 0);
+  const raw = weights.map((w) => (sum > 0 ? (w / sum) * total : total / ids.length));
+  const out = raw.map(round2);
+  const rem = round2(total - out.reduce((s, v) => s + v, 0));
+  if (rem !== 0) {
+    const big = out.indexOf(Math.max(...out));
+    out[big] = round2(out[big] + rem);
+  }
+  return out;
+}
+
+/** Removes person index; their % goes to the others in proportion to what they already have. */
+export function removeAndRebalance(list: RevenueAllocatePerson[], index: number): RevenueAllocatePerson[] {
+  const rest = list.filter((_, i) => i !== index);
+  const shares = spread(rest.map((p) => p.resourceId), rest.map((p) => p.sharePct), 100);
+  return rest.map((p, i) => ({ ...p, sharePct: shares[i] }));
+}
+
+/** Sets person index to alue %; the others share the remaining 100 − value in their current proportion. */
+export function setShareAndRebalance(list: RevenueAllocatePerson[], index: number, value: number): RevenueAllocatePerson[] {
+  const v = Math.min(100, Math.max(0, round2(value)));
+  if (list.length === 1) return [{ ...list[0], sharePct: v }];
+  const others = list.map((p, i) => ({ p, i })).filter((x) => x.i !== index);
+  const shares = spread(others.map((x) => x.p.resourceId), others.map((x) => x.p.sharePct), round2(100 - v));
+  const next = list.map((p) => ({ ...p }));
+  next[index].sharePct = v;
+  others.forEach((x, k) => { next[x.i].sharePct = shares[k]; });
+  return next;
+}

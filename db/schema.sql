@@ -28,6 +28,7 @@ IF OBJECT_ID(N'dbo.PositionCostRate', N'U')   IS NOT NULL DROP TABLE dbo.Positio
 IF OBJECT_ID(N'dbo.BillingInvoiceLine', N'U') IS NOT NULL DROP TABLE dbo.BillingInvoiceLine;
 IF OBJECT_ID(N'dbo.BcJobInfo', N'U')          IS NOT NULL DROP TABLE dbo.BcJobInfo;
 IF OBJECT_ID(N'dbo.RevenueMonthArchive', N'U') IS NOT NULL DROP TABLE dbo.RevenueMonthArchive;  -- FK -> RevenueMonth
+IF OBJECT_ID(N'dbo.RevenueAllocatePlan', N'U') IS NOT NULL DROP TABLE dbo.RevenueAllocatePlan;  -- FK -> RevenueMonth
 IF OBJECT_ID(N'dbo.RevenueMonthSetting', N'U') IS NOT NULL DROP TABLE dbo.RevenueMonthSetting;
 IF OBJECT_ID(N'dbo.RevenueMonthManualLine', N'U') IS NOT NULL DROP TABLE dbo.RevenueMonthManualLine;  -- FK -> RevenueMonth
 IF OBJECT_ID(N'dbo.RevenueMonthSnapshot', N'U') IS NOT NULL DROP TABLE dbo.RevenueMonthSnapshot;  -- FK -> RevenueMonth
@@ -513,6 +514,21 @@ GO
    PayloadJson as the fully-computed detail rather than as FKs into the live tables, so a
    version keeps reading the same forever — even after the period is re-imported, re-edited,
    or the calculation changes. Nothing updates a row here after the INSERT. */
+/* Saved "Calculate Allocate Manday" set-up per period: date range + per job included / people / %
+   (JSON). Mandays and the day-by-day plan are always recalculated from it. */
+CREATE TABLE dbo.RevenueAllocatePlan (
+    RevenueMonthId INT            NOT NULL CONSTRAINT PK_RevenueAllocatePlan PRIMARY KEY,
+    StartDate      DATE           NULL,
+    EndDate        DATE           NULL,
+    PayloadJson    NVARCHAR(MAX)  NOT NULL CONSTRAINT DF_RevenueAllocatePlan_Payload DEFAULT (N'[]'),
+    UpdatedAt      DATETIME2(0)   NOT NULL
+        CONSTRAINT DF_RevenueAllocatePlan_UpdatedAt DEFAULT (SYSUTCDATETIME()),
+    UpdatedBy      NVARCHAR(200)  NULL,
+    CONSTRAINT FK_RevenueAllocatePlan_Month FOREIGN KEY (RevenueMonthId)
+        REFERENCES dbo.RevenueMonth(RevenueMonthId) ON DELETE CASCADE
+);
+GO
+
 CREATE TABLE dbo.RevenueMonthArchive (
     RevenueMonthArchiveId INT IDENTITY(1,1) NOT NULL
         CONSTRAINT PK_RevenueMonthArchive PRIMARY KEY,

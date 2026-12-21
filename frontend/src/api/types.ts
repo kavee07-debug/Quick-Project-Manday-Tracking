@@ -671,5 +671,11 @@ export interface RevenueAllocateResource { resourceId: number; code: string; nam
 export interface RevenueAllocateSource {
   revenueMonthId: number; periodYear: number; periodMonth: number;
   jobs: RevenueAllocateJob[]; resources: RevenueAllocateResource[]; rates: PositionCostRate[];
+  /** Saved set-up (PUT/DELETE /revenue-monthly/{id}/allocate-manday/plan); null = defaults. */
+  savedPlan?: RevenueAllocatePlan | null;
+}
+export interface RevenueAllocatePlanJob { jobNo: string; included: boolean; people: RevenueAllocatePerson[] }
+export interface RevenueAllocatePlan {
+  startDate?: string | null; endDate?: string | null; jobs: RevenueAllocatePlanJob[]; updatedAt: string; updatedBy?: string | null;
 }
 export interface TableExportColumn { header: string; kind: 'Text' | 'Date' | 'Quantity' | 'Money' | 'Manday'; sum?: boolean }

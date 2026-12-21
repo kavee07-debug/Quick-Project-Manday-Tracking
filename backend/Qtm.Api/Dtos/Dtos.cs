@@ -290,7 +290,13 @@ public record RevenueAllocateJob(string JobNo, string? JobName, string? Customer
     int? ProjectId, RevenueAllocatePerson[] DefaultPeople);
 public record RevenueAllocateResource(int ResourceId, string Code, string Name, string? Position, bool IsActive);
 public record RevenueAllocateSourceDto(int RevenueMonthId, int PeriodYear, int PeriodMonth,
-    RevenueAllocateJob[] Jobs, RevenueAllocateResource[] Resources, PositionCostRateDto[] Rates);
+    RevenueAllocateJob[] Jobs, RevenueAllocateResource[] Resources, PositionCostRateDto[] Rates,
+    RevenueAllocatePlanDto? SavedPlan = null);
+// Saved set-up (date range + per job included / people / %) — PUT to save, DELETE to go back to defaults.
+public record RevenueAllocatePlanJob(string JobNo, bool Included, RevenueAllocatePerson[] People);
+public record RevenueAllocatePlanUpsert(DateOnly? StartDate, DateOnly? EndDate, RevenueAllocatePlanJob[] Jobs);
+public record RevenueAllocatePlanDto(DateOnly? StartDate, DateOnly? EndDate, RevenueAllocatePlanJob[] Jobs,
+    DateTime UpdatedAt, string? UpdatedBy);
 // Export of the table computed on screen. Kind: Text | Date | Quantity | Money | Manday.
 public record TableExportColumn(string Header, string Kind, bool Sum = false);
 public record TableExportRequest(string? Note, TableExportColumn[] Columns, System.Text.Json.JsonElement[][] Rows);

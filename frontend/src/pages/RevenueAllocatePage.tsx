@@ -6,10 +6,14 @@ import { useAuth } from '../auth/AuthContext';
 import { RefreshButton } from '../components/RefreshButton';
 import { PositionBadge } from '../components/PositionBadge';
 import { money, periodLabel } from './RevenueMonthlyListPage';
-import { calculate, equalShares, round2 } from './allocateManday';
+import { calculate, equalShares, removeAndRebalance, round2, setShareAndRebalance } from './allocateManday';
+import { askConfirm } from '../components/ConfirmDialog';
 import './RevenueAllocatePage.scss';
 
 const md = (n?: number | null) => (n == null ? '—' : n.toLocaleString(undefined, { maximumFractionDigits: 3 }));
+// Timestamps are stored UTC and come back without a designator — add one before parsing.
+const fmtDateTime = (iso?: string | null) =>
+  iso ? new Date(/[Zz]|[+-]\d\d:?\d\d$/.test(iso) ? iso : `${iso}Z`).toLocaleString('th-TH') : '';
 const pct = (n: number) => `${n.toLocaleString(undefined, { maximumFractionDigits: 2 })}%`;
 const WEEKDAY = ['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'];
 const dayHead = (d: string) => {
@@ -20,6 +24,26 @@ const todayIso = () => {
   const n = new Date();
   return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
 };
+// Compact fingerprint of the editable set-up, to tell unsaved changes.
+const planKey = (start: string, end: string, included: Record<string, boolean>, people: Record<string, RevenueAllocatePerson[]>) =>
+  JSON.stringify([start, end, Object.entries(included).sort(), Object.entries(people).sort()]);
+
+/** % input that commits on blur / Enter, so the others are rebalanced once — not on every keystroke. */
+function ShareInput({ value, onCommit }: { value: number; onCommit: (v: number) => void }) {
+  const [text, setText] = useState(String(value));
+  useEffect(() => { setText(String(value)); }, [value]);
+  const commit = () => {
+    const v = Number(text.replace(/,/g, ''));
+    if (Number.isNaN(v) || v < 0 || v > 100) { setText(String(value)); return; }
+    if (v !== value) onCommit(v);
+  };
+  return (
+    <input className="input ralloc__pct" inputMode="decimal" value={text}
+      onChange={(e) => setText(e.target.value)} onBlur={commit}
+      onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
+  );
+}
+
 const lastDayOf = (y: number, m: number) => `${y}-${String(m).padStart(2, '0')}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`;
 
 /**
@@ -39,18 +63,28 @@ export default function RevenueAllocatePage() {
   const [people, setPeople] = useState<Record<string, RevenueAllocatePerson[]>>({});
   const [included, setIncluded] = useState<Record<string, boolean>>({});
   const [exporting, setExporting] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  // Snapshot of what is saved (or the defaults when nothing is) — compared to tell unsaved changes.
+  const [savedKey, setSavedKey] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const s = await api.get<RevenueAllocateSource>(`/revenue-monthly/${id}/allocate-manday`);
+      const saved = new Map((s.savedPlan?.jobs ?? []).map((j) => [j.jobNo, j]));
+      const nextPeople = Object.fromEntries(s.jobs.map((j) => [j.jobNo, saved.get(j.jobNo)?.people ?? j.defaultPeople]));
+      const nextIncluded = Object.fromEntries(s.jobs.map((j) => [j.jobNo,
+        j.estimateCost != null && (saved.get(j.jobNo)?.included ?? true)]));
+      const last = lastDayOf(s.periodYear, s.periodMonth);
+      const nextStart = s.savedPlan?.startDate ?? todayIso();
+      const nextEnd = s.savedPlan?.endDate ?? (last >= nextStart ? last : nextStart);
       setSrc(s);
-      setPeople(Object.fromEntries(s.jobs.map((j) => [j.jobNo, j.defaultPeople])));
-      setIncluded(Object.fromEntries(s.jobs.map((j) => [j.jobNo, j.estimateCost != null])));
-      setEnd((cur) => cur || (() => {
-        const last = lastDayOf(s.periodYear, s.periodMonth);
-        return last >= todayIso() ? last : todayIso();
-      })());
+      setPeople(nextPeople);
+      setIncluded(nextIncluded);
+      setStart(nextStart);
+      setEnd(nextEnd);
+      setSavedKey(planKey(nextStart, nextEnd, nextIncluded, nextPeople));
       setError(null);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'โหลดข้อมูลไม่สำเร็จ');
@@ -71,6 +105,39 @@ export default function RevenueAllocatePage() {
     [src, people, included, resources, rateByPosition, start, end]);
 
   const setJobPeople = (jobNo: string, list: RevenueAllocatePerson[]) => setPeople((p) => ({ ...p, [jobNo]: list }));
+  const dirty = !!src && planKey(start, end, included, people) !== savedKey;
+
+  async function savePlan() {
+    if (!src) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await api.put(`/revenue-monthly/${id}/allocate-manday/plan`, {
+        startDate: start || null, endDate: end || null,
+        jobs: src.jobs.map((j) => ({ jobNo: j.jobNo, included: !!included[j.jobNo], people: people[j.jobNo] ?? [] })),
+      });
+      setSavedKey(planKey(start, end, included, people));
+      setMessage('บันทึกแผนแล้ว');
+      const s = await api.get<RevenueAllocateSource>(`/revenue-monthly/${id}/allocate-manday`);
+      setSrc((cur) => (cur ? { ...cur, savedPlan: s.savedPlan } : s));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'บันทึกไม่สำเร็จ');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function resetPlan() {
+    if (!src?.savedPlan) return;
+    if (!await askConfirm('ล้างแผนที่บันทึกไว้ แล้วกลับไปใช้ค่าเริ่มต้น (คนและสัดส่วนตาม Budget)?', { tone: 'danger' })) return;
+    try {
+      await api.del(`/revenue-monthly/${id}/allocate-manday/plan`);
+      setMessage('ล้างแผนแล้ว — กลับไปใช้ค่าเริ่มต้น');
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'ล้างแผนไม่สำเร็จ');
+    }
+  }
 
   async function doExport() {
     if (!result || !src) return;
@@ -79,13 +146,12 @@ export default function RevenueAllocatePage() {
       const columns: TableExportColumn[] = [
         { header: 'Resource', kind: 'Text' }, { header: 'Position', kind: 'Text' },
         { header: 'Job No.', kind: 'Text' }, { header: 'Job Name', kind: 'Text' },
-        { header: 'Unit Cost Rate', kind: 'Money' }, { header: 'สัดส่วน %', kind: 'Quantity' },
-        { header: 'Cost ที่ต้องลง', kind: 'Money', sum: true }, { header: 'Manday', kind: 'Manday', sum: true },
+        { header: 'Manday', kind: 'Manday', sum: true },
         ...result.days.map((d): TableExportColumn => ({ header: `${dayHead(d).wd} ${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`, kind: 'Manday', sum: true })),
         { header: 'ลงไม่ครบ (MD)', kind: 'Manday', sum: true },
       ];
       const rows = result.rows.map((r) => [
-        r.name, r.position ?? '', r.jobNo, r.jobName ?? '', r.rate ?? null, r.sharePct, r.cost, r.manday,
+        r.name, r.position ?? '', r.jobNo, r.jobName ?? '', r.manday,
         ...result.days.map((d) => r.perDay[d] ?? null), r.unallocated || null,
       ]);
       const note = `Allocate Manday to Est. Revenue — งวด ${periodLabel(src.periodYear, src.periodMonth)} · ช่วง ${start} ถึง ${end}`
@@ -112,6 +178,13 @@ export default function RevenueAllocatePage() {
         </h1>
         <div className="head-actions">
           <RefreshButton onRefresh={load} />
+          {src.savedPlan && (
+            <button className="btn btn--sm" onClick={resetPlan} title="ล้างแผนที่บันทึกไว้ กลับไปใช้คนและสัดส่วนตาม Budget">↺ ค่าเริ่มต้น</button>
+          )}
+          <button className="btn btn--sm btn--primary" onClick={savePlan} disabled={saving || (!dirty && !!src.savedPlan)}
+            title="บันทึก Start/End, Job ที่เลือก และคน/สัดส่วนของแต่ละ Job — บันทึกได้แม้สัดส่วนยังไม่ครบ 100%">
+            {saving ? 'กำลังบันทึก…' : dirty ? '💾 บันทึกแผน *' : src.savedPlan ? '💾 บันทึกแล้ว' : '💾 บันทึกแผน'}
+          </button>
           <button className="btn btn--sm" onClick={doExport} disabled={exporting || !result || result.rows.length === 0}>
             {exporting ? 'กำลัง Export…' : '⬇ Export Excel'}
           </button>
@@ -124,6 +197,13 @@ export default function RevenueAllocatePage() {
         {' '}ลงวันจันทร์–ศุกร์ คนละไม่เกิน 1 MD/วัน เรียง Job จากวันแรก
       </p>
       {error && <p className="error-text">{error}</p>}
+      {message && !dirty && <p className="ralloc__ok">✓ {message}</p>}
+      {src.savedPlan && (
+        <p className="muted ralloc__saved">
+          แผนที่บันทึกไว้ โดย {src.savedPlan.updatedBy ?? '—'} เมื่อ {fmtDateTime(src.savedPlan.updatedAt)}
+          {dirty && <b className="ralloc__dirty"> · มีการแก้ไขที่ยังไม่ได้บันทึก</b>}
+        </p>
+      )}
 
       <div className="card ralloc__controls">
         <label>Start Date <input type="date" className="input" value={start} onChange={(e) => setStart(e.target.value)} /></label>
@@ -205,18 +285,14 @@ export default function RevenueAllocatePage() {
                           <td><PositionBadge position={calc?.position} /></td>
                           <td className="num">{calc?.rate != null ? money(calc.rate) : <span className="error-text">{calc?.problem ?? '—'}</span>}</td>
                           <td className="num">
-                            <input className="input ralloc__pct" inputMode="decimal" value={p.sharePct}
-                              onChange={(e) => {
-                                const v = Number(e.target.value);
-                                if (Number.isNaN(v) || v < 0 || v > 100) return;
-                                setJobPeople(job.jobNo, list.map((x, k) => k === i ? { ...x, sharePct: v } : x));
-                              }} />
+                            <ShareInput value={p.sharePct}
+                              onCommit={(v) => setJobPeople(job.jobNo, setShareAndRebalance(list, i, v))} />
                           </td>
                           <td className="num">{calc ? money(calc.cost) : '—'}</td>
                           <td className="num"><b>{md(calc?.manday)}</b></td>
                           <td className="num">
-                            <button className="btn btn--sm btn--danger" title="เอาออก"
-                              onClick={() => setJobPeople(job.jobNo, list.filter((_, k) => k !== i))}>✕</button>
+                            <button className="btn btn--sm btn--danger" title="เอาออก — สัดส่วนของคนนี้จะถูกเกลี่ยให้คนที่เหลือ"
+                              onClick={() => setJobPeople(job.jobNo, removeAndRebalance(list, i))}>✕</button>
                           </td>
                         </tr>
                       );
