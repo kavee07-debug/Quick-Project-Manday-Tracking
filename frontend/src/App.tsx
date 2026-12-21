@@ -27,6 +27,8 @@ import BillingKpiPage from './pages/BillingKpiPage';
 import BillingRatesPage from './pages/BillingRatesPage';
 import PositionLevelPage from './pages/PositionLevelPage';
 import PositionLevelTargetPage from './pages/PositionLevelTargetPage';
+import PositionCostRatePage from './pages/PositionCostRatePage';
+import RevenueAllocatePage from './pages/RevenueAllocatePage';
 
 function RequireAuth({ children }: { children: JSX.Element }) {
   const { session } = useAuth();
@@ -55,11 +57,13 @@ export default function App() {
         <Route path="/resource-timeline" element={<ResourceTimelinePage />} />
         <Route path="/revenue-monthly" element={<RevenueMonthlyListPage />} />
         <Route path="/revenue-monthly/:id" element={<RevenueMonthlyDetailPage />} />
+        <Route path="/revenue-monthly/:id/allocate-manday" element={<RevenueAllocatePage />} />
         <Route path="/meeting-record" element={<MeetingListPage />} />
         <Route path="/meeting-record/:id" element={<MeetingDetailPage />} />
         <Route path="/resources" element={<ResourcePage />} />
         <Route path="/position-levels" element={<PositionLevelPage />} />
         <Route path="/position-level-targets" element={<PositionLevelTargetPage />} />
+        <Route path="/position-cost-rates" element={<PositionCostRatePage />} />
         <Route path="/customers" element={<CustomersPage />} />
         <Route path="/master-items" element={<MasterItemsPage />} />
         <Route path="/progress-update" element={<ProgressUpdatePage />} />

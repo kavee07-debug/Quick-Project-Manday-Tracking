@@ -642,6 +642,139 @@ public class RevenueMonthlyController(
         return File(bytes, ExcelService.ContentTypeXlsx, $"revenue-monthly-{period}.xlsx");
     }
 
+    // ---------- Calculate Allocate Manday to Est. Revenue ----------
+
+    /// <summary>
+    /// Source data for "Calculate Allocate Manday": every job of the period whose % Act. was
+    /// corrected by hand (Curr snapshot) ABOVE the imported % — the corrected % is the Est. Revenue.
+    /// For each job: the revenue still to recognise, the BC Job Planning Cost Estimate total
+    /// (Resource lines' Total Cost — the base the % Act. Timesheet progress is measured against),
+    /// and the default people = the resources on the local project's Budget rows, shared by their
+    /// Budget manday. Also returns every resource and the position cost rates, so the screen can
+    /// work out mandays and the day-by-day plan itself as the user edits people / % / dates.
+    /// </summary>
+    [HttpGet("{id:int}/allocate-manday")]
+    [Authorize(Roles = Roles.Managers)]
+    public async Task<ActionResult<RevenueAllocateSourceDto>> AllocateMandaySource(int id,
+        [FromServices] D365BcClient bc, CancellationToken ct)
+    {
+        var month = await db.RevenueMonths.FirstOrDefaultAsync(m => m.RevenueMonthId == id, ct);
+        if (month is null) return NotFound(new { message = "ไม่พบงวดที่ระบุ" });
+
+        var edited = (await db.RevenueMonthSnapshots
+                .Where(s => s.RevenueMonthId == id && s.Side == SideCurr && s.OverrideProgressAct != null)
+                .ToListAsync(ct))
+            .Where(s => s.OverrideProgressAct > (s.ProgressAct ?? 0m))
+            .OrderBy(s => s.JobNo, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        // Estimate cost per job from BC — one token, one call per job; a failure is reported per job.
+        var costs = new Dictionary<string, (decimal? Cost, string? Error)>(StringComparer.OrdinalIgnoreCase);
+        if (edited.Count > 0)
+        {
+            var s = await db.D365BcSettings.FirstOrDefaultAsync(x => x.Id == 1, ct);
+            string? token = null; string? tokenError = null;
+            if (s is null) tokenError = "ยังไม่ได้ตั้งค่าการเชื่อมต่อ D365BC";
+            else
+            {
+                try { token = await bc.GetTokenAsync(s, ct); }
+                catch (D365BcException ex) { tokenError = ex.Message; }
+            }
+            foreach (var snap in edited)
+            {
+                if (token is null) { costs[snap.JobNo] = (null, tokenError); continue; }
+                try
+                {
+                    var lines = await bc.GetJobCostEstimateAsync(s!, token, snap.JobNo, ct);
+                    var cost = lines.Where(l => string.Equals(l.Type?.Trim(), "Resource", StringComparison.OrdinalIgnoreCase))
+                                    .Sum(l => l.TotalCost);
+                    costs[snap.JobNo] = cost > 0 ? (cost, null) : (null, "ไม่มี Job Planning Cost Estimate (Resource) ใน BC");
+                }
+                catch (D365BcException ex) { costs[snap.JobNo] = (null, ex.Message); }
+            }
+        }
+
+        // Default people: Budget rows of the local project with the same code, shared by Budget manday.
+        var jobNos = edited.Select(e => e.JobNo).ToList();
+        var projects = (await db.Projects.Where(p => jobNos.Contains(p.Code)).Select(p => new { p.ProjectId, p.Code }).ToListAsync(ct))
+            .GroupBy(p => p.Code, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First().ProjectId, StringComparer.OrdinalIgnoreCase);
+        var projectIds = projects.Values.ToList();
+        var budget = (await db.MandayEntries
+                .Where(m => m.EntryType == "Budget" && m.ResourceId != null && projectIds.Contains(m.Task!.ProjectId))
+                .GroupBy(m => new { m.Task!.ProjectId, ResourceId = m.ResourceId!.Value })
+                .Select(g => new { g.Key.ProjectId, g.Key.ResourceId, Manday = g.Sum(m => m.Manday) })
+                .ToListAsync(ct))
+            .Where(x => x.Manday > 0)
+            .GroupBy(x => x.ProjectId).ToDictionary(g => g.Key, g => g.ToList());
+
+        var jobs = edited.Select(snap =>
+        {
+            var current = snap.ProgressAct ?? 0m;
+            var target = snap.OverrideProgressAct!.Value;
+            var revenueGap = snap.Revenue is decimal v ? Math.Round((target - current) / 100m * v, 2, MidpointRounding.AwayFromZero) : 0m;
+            var (cost, error) = costs.GetValueOrDefault(snap.JobNo);
+            int? projectId = projects.TryGetValue(snap.JobNo, out var pid) ? pid : null;
+            var people = projectId is int p && budget.TryGetValue(p, out var rows) ? SharesOf(rows.Select(r => (r.ResourceId, r.Manday))) : [];
+            return new RevenueAllocateJob(snap.JobNo, snap.JobName, snap.Customer, snap.Revenue, current, target,
+                revenueGap, cost, error, projectId, people);
+        }).ToArray();
+
+        var resources = await db.Resources.OrderBy(r => r.Name)
+            .Select(r => new RevenueAllocateResource(r.ResourceId, r.Code, r.Name, r.Position, r.IsActive)).ToArrayAsync(ct);
+        var rates = await db.PositionCostRates.ToDictionaryAsync(r => r.Position, ct);
+        var rateDtos = PositionCostRatesController.Positions.Select(pos => rates.TryGetValue(pos, out var r)
+            ? new PositionCostRateDto(pos, r.UnitCostRate, r.UpdatedAt, r.UpdatedBy)
+            : new PositionCostRateDto(pos, null, null, null)).ToArray();
+
+        return Ok(new RevenueAllocateSourceDto(month.RevenueMonthId, month.PeriodYear, month.PeriodMonth, jobs, resources, rateDtos));
+    }
+
+    // Budget manday -> % shares (2 dp) that add up to exactly 100; the rounding remainder goes to the largest.
+    private static RevenueAllocatePerson[] SharesOf(IEnumerable<(int ResourceId, decimal Manday)> rows)
+    {
+        var list = rows.OrderByDescending(r => r.Manday).ToList();
+        var total = list.Sum(r => r.Manday);
+        if (total <= 0) return [];
+        var shares = list.Select(r => new RevenueAllocatePerson(r.ResourceId,
+            Math.Round(r.Manday / total * 100m, 2, MidpointRounding.AwayFromZero))).ToList();
+        var remainder = 100m - shares.Sum(x => x.SharePct);
+        if (remainder != 0) shares[0] = shares[0] with { SharePct = shares[0].SharePct + remainder };
+        return [.. shares];
+    }
+
+    /// <summary>Writes the allocation table computed on screen to Excel (one sheet, as shown).</summary>
+    [HttpPost("{id:int}/allocate-manday/export")]
+    [Authorize(Roles = Roles.Managers)]
+    public async Task<IActionResult> AllocateMandayExport(int id, TableExportRequest req)
+    {
+        var month = await db.RevenueMonths.FirstOrDefaultAsync(m => m.RevenueMonthId == id);
+        if (month is null) return NotFound(new { message = "ไม่พบงวดที่ระบุ" });
+        if (req?.Columns is not { Length: > 0 } || req.Rows is null)
+            return BadRequest(new { message = "ไม่มีข้อมูลสำหรับ Export" });
+        if (req.Columns.Length > 400 || req.Rows.Length > 20000)
+            return BadRequest(new { message = "ข้อมูลมากเกินไป" });
+
+        var columns = req.Columns.Select(c => new ExcelColumn(c.Header ?? "",
+            Enum.TryParse<ExcelColumnKind>(c.Kind, true, out var k) ? k : ExcelColumnKind.Text, c.Sum)).ToList();
+        var rows = req.Rows.Select(r => r.Select((v, i) => (object?)(v.ValueKind switch
+        {
+            JsonValueKind.Number => v.GetDecimal(),
+            JsonValueKind.String when i < columns.Count && columns[i].Kind == ExcelColumnKind.Date
+                && DateOnly.TryParse(v.GetString(), System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None, out var d) => d,
+            JsonValueKind.String => v.GetString(),
+            JsonValueKind.True => "Y",
+            JsonValueKind.False => "",
+            _ => null,
+        })).ToArray());
+
+        var period = $"{month.PeriodYear}-{month.PeriodMonth:00}";
+        var note = (string.IsNullOrWhiteSpace(req.Note) ? $"Allocate Manday to Est. Revenue — งวด {period}" : req.Note.Trim())
+                 + $" · Export โดย {CurrentUser()} เมื่อ {DateTime.UtcNow.AddHours(7):dd/MM/yyyy HH:mm}";
+        var bytes = excel.WriteTable("Allocate Manday", columns, rows, note);
+        return File(bytes, ExcelService.ContentTypeXlsx, $"allocate-manday-{period}.xlsx");
+    }
+
     // ---------- helpers ----------
 
     private static string? NormalizeSide(string side) => side?.ToLowerInvariant() switch

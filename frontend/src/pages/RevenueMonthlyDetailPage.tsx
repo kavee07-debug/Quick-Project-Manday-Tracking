@@ -410,6 +410,12 @@ export default function RevenueMonthlyDetailPage() {
           <RefreshButton onRefresh={load} />
           <button className="btn btn--sm" onClick={doExport} disabled={!!viewing}
             title={viewing ? 'Export ได้เฉพาะข้อมูลปัจจุบัน' : undefined}>⬇ Export .xlsx</button>
+          {isManager && !viewing && (
+            <Link className="btn btn--sm" to={`/revenue-monthly/${m.revenueMonthId}/allocate-manday`}
+              title="คำนวณว่าพนักงานต้องลง Timesheet Job ไหน วันไหน กี่ Manday เพื่อให้ถึง Est. Revenue (% ที่แก้ manual)">
+              🧮 Calculate Allocate Manday
+            </Link>
+          )}
           {canEdit && (
             <button className="btn btn--sm" onClick={openManualAdd}
               title="เพิ่มบรรทัดเอง — ไว้คีย์ Est. รายได้ที่ยังไม่มีในรายงาน">

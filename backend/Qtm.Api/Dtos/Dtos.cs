@@ -275,3 +275,22 @@ public record D365TimesheetAutoMapResult(int Mapped, int Unmatched);
 public record MandaySummaryCell(string Position, decimal BudgetAdjust, decimal Actual, decimal Remaining);
 public record MandaySummaryRow(int ProjectId, string Code, string Name, string Status, MandaySummaryCell[] Cells);
 public record ResourceMandaySummaryRow(int ResourceId, string Code, string Name, MandaySummaryCell[] Cells);
+
+
+// ---- Resource Position Cost Rate (baht per manday per position) ----
+public record PositionCostRateDto(string Position, decimal? UnitCostRate, DateTime? UpdatedAt, string? UpdatedBy);
+public record PositionCostRateUpsert(decimal UnitCostRate);
+
+// ---- Revenue Monthly: Calculate Allocate Manday to Est. Revenue ----
+// Jobs whose % Act. was corrected by hand above the imported %: the cost still to book is
+// (TargetAct − CurrentAct)% × EstimateCost (BC Job Planning Cost Estimate, Resource lines).
+public record RevenueAllocatePerson(int ResourceId, decimal SharePct);
+public record RevenueAllocateJob(string JobNo, string? JobName, string? Customer, decimal? Revenue,
+    decimal CurrentAct, decimal TargetAct, decimal RevenueGap, decimal? EstimateCost, string? CostError,
+    int? ProjectId, RevenueAllocatePerson[] DefaultPeople);
+public record RevenueAllocateResource(int ResourceId, string Code, string Name, string? Position, bool IsActive);
+public record RevenueAllocateSourceDto(int RevenueMonthId, int PeriodYear, int PeriodMonth,
+    RevenueAllocateJob[] Jobs, RevenueAllocateResource[] Resources, PositionCostRateDto[] Rates);
+// Export of the table computed on screen. Kind: Text | Date | Quantity | Money | Manday.
+public record TableExportColumn(string Header, string Kind, bool Sum = false);
+public record TableExportRequest(string? Note, TableExportColumn[] Columns, System.Text.Json.JsonElement[][] Rows);

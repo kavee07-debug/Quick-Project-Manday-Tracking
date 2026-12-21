@@ -1,0 +1,312 @@
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { api, ApiError } from '../api/client';
+import type { RevenueAllocatePerson, RevenueAllocateSource, TableExportColumn } from '../api/types';
+import { useAuth } from '../auth/AuthContext';
+import { RefreshButton } from '../components/RefreshButton';
+import { PositionBadge } from '../components/PositionBadge';
+import { money, periodLabel } from './RevenueMonthlyListPage';
+import { calculate, equalShares, round2 } from './allocateManday';
+import './RevenueAllocatePage.scss';
+
+const md = (n?: number | null) => (n == null ? '—' : n.toLocaleString(undefined, { maximumFractionDigits: 3 }));
+const pct = (n: number) => `${n.toLocaleString(undefined, { maximumFractionDigits: 2 })}%`;
+const WEEKDAY = ['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'];
+const dayHead = (d: string) => {
+  const dt = new Date(`${d}T00:00:00Z`);
+  return { date: `${d.slice(8, 10)}/${d.slice(5, 7)}`, wd: WEEKDAY[dt.getUTCDay()] };
+};
+const todayIso = () => {
+  const n = new Date();
+  return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
+};
+const lastDayOf = (y: number, m: number) => `${y}-${String(m).padStart(2, '0')}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`;
+
+/**
+ * Revenue Monthly › Calculate Allocate Manday to Est. Revenue. For every job whose % Act. was corrected
+ * by hand above the imported % in this period, works out how many mandays each chosen person has to book
+ * on it — and on which working days between Start and End — so the job's progress reaches the corrected
+ * % (Est. Revenue). Pick people and their % per job; the plan recalculates as you edit. View + Excel only.
+ */
+export default function RevenueAllocatePage() {
+  const { id } = useParams();
+  const { isManager } = useAuth();
+  const [src, setSrc] = useState<RevenueAllocateSource | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [start, setStart] = useState(todayIso());
+  const [end, setEnd] = useState('');
+  const [people, setPeople] = useState<Record<string, RevenueAllocatePerson[]>>({});
+  const [included, setIncluded] = useState<Record<string, boolean>>({});
+  const [exporting, setExporting] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const s = await api.get<RevenueAllocateSource>(`/revenue-monthly/${id}/allocate-manday`);
+      setSrc(s);
+      setPeople(Object.fromEntries(s.jobs.map((j) => [j.jobNo, j.defaultPeople])));
+      setIncluded(Object.fromEntries(s.jobs.map((j) => [j.jobNo, j.estimateCost != null])));
+      setEnd((cur) => cur || (() => {
+        const last = lastDayOf(s.periodYear, s.periodMonth);
+        return last >= todayIso() ? last : todayIso();
+      })());
+      setError(null);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'โหลดข้อมูลไม่สำเร็จ');
+    } finally {
+      setLoading(false);
+    }
+  }, [id]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const rateByPosition = useMemo(
+    () => Object.fromEntries((src?.rates ?? []).map((r) => [r.position, r.unitCostRate])), [src]);
+  const resources = useMemo(() => src?.resources ?? [], [src]);
+  const activeResources = useMemo(() => resources.filter((r) => r.isActive), [resources]);
+
+  const result = useMemo(
+    () => (src ? calculate(src.jobs, people, included, resources, rateByPosition, start, end) : null),
+    [src, people, included, resources, rateByPosition, start, end]);
+
+  const setJobPeople = (jobNo: string, list: RevenueAllocatePerson[]) => setPeople((p) => ({ ...p, [jobNo]: list }));
+
+  async function doExport() {
+    if (!result || !src) return;
+    setExporting(true);
+    try {
+      const columns: TableExportColumn[] = [
+        { header: 'Resource', kind: 'Text' }, { header: 'Position', kind: 'Text' },
+        { header: 'Job No.', kind: 'Text' }, { header: 'Job Name', kind: 'Text' },
+        { header: 'Unit Cost Rate', kind: 'Money' }, { header: 'สัดส่วน %', kind: 'Quantity' },
+        { header: 'Cost ที่ต้องลง', kind: 'Money', sum: true }, { header: 'Manday', kind: 'Manday', sum: true },
+        ...result.days.map((d): TableExportColumn => ({ header: `${dayHead(d).wd} ${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`, kind: 'Manday', sum: true })),
+        { header: 'ลงไม่ครบ (MD)', kind: 'Manday', sum: true },
+      ];
+      const rows = result.rows.map((r) => [
+        r.name, r.position ?? '', r.jobNo, r.jobName ?? '', r.rate ?? null, r.sharePct, r.cost, r.manday,
+        ...result.days.map((d) => r.perDay[d] ?? null), r.unallocated || null,
+      ]);
+      const note = `Allocate Manday to Est. Revenue — งวด ${periodLabel(src.periodYear, src.periodMonth)} · ช่วง ${start} ถึง ${end}`
+        + ` (จันทร์–ศุกร์ ${result.days.length} วัน)`;
+      await api.download(`/revenue-monthly/${id}/allocate-manday/export`,
+        `allocate-manday-${src.periodYear}-${String(src.periodMonth).padStart(2, '0')}.xlsx`, { note, columns, rows });
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Export ไม่สำเร็จ');
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  if (!isManager) return <p className="error-text">หน้านี้สำหรับ Admin / PM เท่านั้น</p>;
+  if (loading && !src) return <p className="muted">กำลังโหลดข้อมูล (ดึงต้นทุนประมาณการจาก BC)…</p>;
+  if (!src) return <p className="error-text">{error}</p>;
+
+  return (
+    <div className="ralloc">
+      <div className="section-head">
+        <h1 className="ralloc__title">
+          <Link className="ralloc__back" to={`/revenue-monthly/${id}`}>← Revenue Monthly งวด {periodLabel(src.periodYear, src.periodMonth)}</Link>
+          <span> / Calculate Allocate Manday to Est. Revenue</span>
+        </h1>
+        <div className="head-actions">
+          <RefreshButton onRefresh={load} />
+          <button className="btn btn--sm" onClick={doExport} disabled={exporting || !result || result.rows.length === 0}>
+            {exporting ? 'กำลัง Export…' : '⬇ Export Excel'}
+          </button>
+        </div>
+      </div>
+      <p className="muted ralloc__hint">
+        คำนวณเฉพาะ Job ที่แก้ <b>% Act. แบบ Manual</b> สูงกว่า % ปัจจุบัน ·
+        {' '}ต้นทุนที่ต้องลงเพิ่ม = (% Est. − % ปัจจุบัน) × ต้นทุนประมาณการจาก BC (Job Planning Cost Estimate, Resource) ·
+        {' '}Manday = ต้นทุนส่วนของแต่ละคน ÷ <Link to="/position-cost-rates">Unit Cost Rate ตามตำแหน่ง</Link> (ปัดขึ้นทีละ 1 ชม. = 0.125 MD) ·
+        {' '}ลงวันจันทร์–ศุกร์ คนละไม่เกิน 1 MD/วัน เรียง Job จากวันแรก
+      </p>
+      {error && <p className="error-text">{error}</p>}
+
+      <div className="card ralloc__controls">
+        <label>Start Date <input type="date" className="input" value={start} onChange={(e) => setStart(e.target.value)} /></label>
+        <label>End Date <input type="date" className="input" value={end} min={start} onChange={(e) => setEnd(e.target.value)} /></label>
+        <span className="muted">วันทำงาน (จันทร์–ศุกร์) <b>{result?.days.length ?? 0}</b> วัน</span>
+        <span className="muted">Unit Cost Rate:{' '}
+          {src.rates.map((r) => (
+            <span key={r.position} className="ralloc__rate">
+              {r.position} {r.unitCostRate != null ? money(r.unitCostRate) : <span className="error-text">ยังไม่ตั้ง</span>}
+            </span>
+          ))}
+        </span>
+      </div>
+
+      {src.jobs.length === 0 && (
+        <div className="card ralloc__empty">
+          ไม่มี Job ที่แก้ % Act. แบบ Manual สูงกว่า % ปัจจุบันในงวดนี้ — แก้ % ในหน้า
+          {' '}<Link to={`/revenue-monthly/${id}`}>Revenue Monthly</Link> ก่อน
+        </div>
+      )}
+
+      {result && result.warnings.length > 0 && (
+        <ul className="ralloc__warnings">
+          {result.warnings.map((w, i) => <li key={i}>⚠ {w}</li>)}
+        </ul>
+      )}
+
+      {/* ---- Jobs and who works on them ---- */}
+      {result && src.jobs.map((job) => {
+        const jc = result.jobs.find((x) => x.job.jobNo === job.jobNo);
+        const list = people[job.jobNo] ?? [];
+        const on = !!included[job.jobNo];
+        const used = new Set(list.map((p) => p.resourceId));
+        return (
+          <div key={job.jobNo} className={`card ralloc__job${on ? '' : ' ralloc__job--off'}`}>
+            <div className="ralloc__jobhead">
+              <label className="ralloc__jobtitle">
+                <input type="checkbox" checked={on} disabled={job.estimateCost == null}
+                  onChange={(e) => setIncluded((x) => ({ ...x, [job.jobNo]: e.target.checked }))} />
+                <b>{job.jobNo}</b> <span>{job.jobName}</span>
+                {job.customer && <span className="muted"> · {job.customer}</span>}
+              </label>
+              {job.projectId
+                ? <Link className="muted" to={`/projects/${job.projectId}`}>เปิดโปรเจกต์ →</Link>
+                : <span className="muted">ไม่มีโปรเจกต์ในระบบ</span>}
+            </div>
+            <div className="ralloc__stats">
+              <div><span>Revenue</span><b>{job.revenue != null ? money(job.revenue) : '—'}</b></div>
+              <div><span>% ปัจจุบัน → % Est.</span><b>{pct(job.currentAct)} → {pct(job.targetAct)}</b></div>
+              <div><span>Revenue ที่ต้องเพิ่ม</span><b>{money(job.revenueGap)}</b></div>
+              <div><span>ต้นทุนประมาณการ (BC)</span>
+                <b>{job.estimateCost != null ? money(job.estimateCost) : <span className="error-text">{job.costError ?? '—'}</span>}</b></div>
+              <div><span>ต้นทุนที่ต้องลงเพิ่ม</span><b>{jc?.costGap != null ? money(jc.costGap) : '—'}</b></div>
+              <div><span>Manday รวม</span><b>{jc ? md(jc.mandayTotal) : '—'}</b></div>
+            </div>
+
+            {on && (
+              <>
+                <table className="table ralloc__people">
+                  <thead>
+                    <tr>
+                      <th>ผู้รับผิดชอบ</th><th>Position</th><th className="num">Unit Cost Rate</th>
+                      <th className="num">สัดส่วน %</th><th className="num">Cost</th><th className="num">Manday</th><th></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {list.length === 0 && <tr><td colSpan={7} className="muted">ยังไม่มีผู้รับผิดชอบ — กด “+ เพิ่มคน”</td></tr>}
+                    {list.map((p, i) => {
+                      const calc = jc?.people[i];
+                      return (
+                        <tr key={`${p.resourceId}-${i}`}>
+                          <td>
+                            <select className="input" value={p.resourceId}
+                              onChange={(e) => setJobPeople(job.jobNo, list.map((x, k) => k === i ? { ...x, resourceId: Number(e.target.value) } : x))}>
+                              {resources.filter((r) => r.resourceId === p.resourceId || (r.isActive && !used.has(r.resourceId)))
+                                .map((r) => <option key={r.resourceId} value={r.resourceId}>{r.name}</option>)}
+                            </select>
+                          </td>
+                          <td><PositionBadge position={calc?.position} /></td>
+                          <td className="num">{calc?.rate != null ? money(calc.rate) : <span className="error-text">{calc?.problem ?? '—'}</span>}</td>
+                          <td className="num">
+                            <input className="input ralloc__pct" inputMode="decimal" value={p.sharePct}
+                              onChange={(e) => {
+                                const v = Number(e.target.value);
+                                if (Number.isNaN(v) || v < 0 || v > 100) return;
+                                setJobPeople(job.jobNo, list.map((x, k) => k === i ? { ...x, sharePct: v } : x));
+                              }} />
+                          </td>
+                          <td className="num">{calc ? money(calc.cost) : '—'}</td>
+                          <td className="num"><b>{md(calc?.manday)}</b></td>
+                          <td className="num">
+                            <button className="btn btn--sm btn--danger" title="เอาออก"
+                              onClick={() => setJobPeople(job.jobNo, list.filter((_, k) => k !== i))}>✕</button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                  <tfoot>
+                    <tr>
+                      <td colSpan={3}>
+                        <span className="ralloc__peopleactions">
+                          <button className="btn btn--sm" disabled={activeResources.every((r) => used.has(r.resourceId))}
+                            onClick={() => {
+                              const next = activeResources.find((r) => !used.has(r.resourceId));
+                              if (next) setJobPeople(job.jobNo, [...list, { resourceId: next.resourceId, sharePct: 0 }]);
+                            }}>+ เพิ่มคน</button>
+                          <button className="btn btn--sm" disabled={list.length === 0}
+                            onClick={() => setJobPeople(job.jobNo, equalShares(list.map((x) => x.resourceId)))}>แบ่งเท่ากัน</button>
+                          <button className="btn btn--sm" disabled={job.defaultPeople.length === 0}
+                            title="กลับไปใช้คนและสัดส่วนตาม Budget ในแท็บ Estimate & Actual"
+                            onClick={() => setJobPeople(job.jobNo, job.defaultPeople)}>ตาม Budget</button>
+                        </span>
+                      </td>
+                      <td className={`num ${jc && Math.abs(jc.shareTotal - 100) > 0.001 ? 'error-text' : ''}`}>
+                        <b>{pct(round2(jc?.shareTotal ?? 0))}</b>
+                      </td>
+                      <td className="num"><b>{jc ? money(jc.people.reduce((s, x) => s + x.cost, 0)) : ''}</b></td>
+                      <td className="num"><b>{jc ? md(jc.mandayTotal) : ''}</b></td>
+                      <td></td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </>
+            )}
+          </div>
+        );
+      })}
+
+      {/* ---- Day-by-day plan ---- */}
+      {result && result.rows.length > 0 && (
+        <div className="card ralloc__plan">
+          <h2 className="ralloc__h2">แผนลง Timesheet รายวัน (Manday)</h2>
+          <div className="ralloc__planscroll">
+            <table className="table ralloc__grid">
+              <thead>
+                <tr>
+                  <th className="ralloc__sticky">Resource</th>
+                  <th>Job</th>
+                  <th className="num">MD รวม</th>
+                  {result.days.map((d) => {
+                    const h = dayHead(d);
+                    return <th key={d} className={`num ralloc__day${h.wd === 'จ' ? ' ralloc__day--mon' : ''}`}>{h.wd}<br />{h.date}</th>;
+                  })}
+                  <th className="num">ลงไม่ครบ</th>
+                </tr>
+              </thead>
+              <tbody>
+                {result.rows.map((r, i) => {
+                  const firstOfPerson = i === 0 || result.rows[i - 1].resourceId !== r.resourceId;
+                  const lastOfPerson = i === result.rows.length - 1 || result.rows[i + 1].resourceId !== r.resourceId;
+                  const personRows = result.rows.filter((x) => x.resourceId === r.resourceId);
+                  return (
+                    <Fragment key={`${r.resourceId}-${r.jobNo}`}>
+                      <tr className={firstOfPerson ? 'ralloc__first' : undefined}>
+                        <td className="ralloc__sticky">{firstOfPerson && <><b>{r.name}</b> <PositionBadge position={r.position} /></>}</td>
+                        <td className="nowrap" title={r.jobName ?? undefined}>{r.jobNo}</td>
+                        <td className="num"><b>{md(r.manday)}</b></td>
+                        {result.days.map((d) => (
+                          <td key={d} className={`num ralloc__cell${r.perDay[d] ? ' ralloc__cell--on' : ''}`}>{r.perDay[d] ? md(r.perDay[d]) : ''}</td>
+                        ))}
+                        <td className={`num ${r.unallocated ? 'error-text' : 'muted'}`}>{r.unallocated ? md(r.unallocated) : ''}</td>
+                      </tr>
+                      {lastOfPerson && personRows.length > 1 && (
+                        <tr className="ralloc__total">
+                          <td className="ralloc__sticky muted">รวม {r.name}</td>
+                          <td></td>
+                          <td className="num"><b>{md(personRows.reduce((s, x) => s + x.manday, 0))}</b></td>
+                          {result.days.map((d) => {
+                            const v = result.dayTotals[r.resourceId]?.[d];
+                            return <td key={d} className="num">{v ? md(v) : ''}</td>;
+                          })}
+                          <td></td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

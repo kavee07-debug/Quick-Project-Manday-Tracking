@@ -24,6 +24,7 @@ GO
 /* ---------- Drop in dependency order (for re-runs) ---------- */
 IF OBJECT_ID(N'dbo.BillingAllocation', N'U')  IS NOT NULL DROP TABLE dbo.BillingAllocation;   -- FK -> BillingInvoiceLine, Resource
 IF OBJECT_ID(N'dbo.BillingMandayRate', N'U')  IS NOT NULL DROP TABLE dbo.BillingMandayRate;
+IF OBJECT_ID(N'dbo.PositionCostRate', N'U')   IS NOT NULL DROP TABLE dbo.PositionCostRate;
 IF OBJECT_ID(N'dbo.BillingInvoiceLine', N'U') IS NOT NULL DROP TABLE dbo.BillingInvoiceLine;
 IF OBJECT_ID(N'dbo.BcJobInfo', N'U')          IS NOT NULL DROP TABLE dbo.BcJobInfo;
 IF OBJECT_ID(N'dbo.RevenueMonthArchive', N'U') IS NOT NULL DROP TABLE dbo.RevenueMonthArchive;  -- FK -> RevenueMonth
@@ -623,6 +624,19 @@ CREATE TABLE dbo.BillingMandayRate (
         CONSTRAINT DF_BillingMandayRate_UpdatedAt DEFAULT (SYSUTCDATETIME()),
     UpdatedBy NVARCHAR(200) NULL,
     CONSTRAINT CK_BillingMandayRate_Rate CHECK (Rate > 0)
+);
+GO
+
+/* Unit cost (baht per manday) per resource position — not split by year or level. Used by
+   Revenue Monthly "Calculate Allocate Manday" to turn the cost still to book into mandays. */
+CREATE TABLE dbo.PositionCostRate (
+    Position     NVARCHAR(10)  NOT NULL CONSTRAINT PK_PositionCostRate PRIMARY KEY,
+    UnitCostRate DECIMAL(18,2) NOT NULL,
+    UpdatedAt    DATETIME2(0)  NOT NULL
+        CONSTRAINT DF_PositionCostRate_UpdatedAt DEFAULT (SYSUTCDATETIME()),
+    UpdatedBy    NVARCHAR(200) NULL,
+    CONSTRAINT CK_PositionCostRate_Position CHECK (Position IN (N'Dev', N'SA', N'PM')),
+    CONSTRAINT CK_PositionCostRate_Rate     CHECK (UnitCostRate > 0)
 );
 GO
 

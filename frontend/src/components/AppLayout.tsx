@@ -112,6 +112,11 @@ export function AppLayout() {
             </NavLink>
           )}
           {hasRole('Admin', 'ProjectManager') && (
+            <NavLink to="/position-cost-rates" className={navItem} title="Resource Position Cost Rate">
+              <PeopleIcon size={20} /> <span className="sidebar__label">Resource Position Cost Rate</span>
+            </NavLink>
+          )}
+          {hasRole('Admin', 'ProjectManager') && (
             <NavLink to="/master-items" className={navItem} title="Master Item">
               <BoxIcon size={20} /> <span className="sidebar__label">Master Item</span>
             </NavLink>

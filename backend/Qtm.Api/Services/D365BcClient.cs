@@ -30,7 +30,7 @@ public record D365Timesheet(string SystemId, string? JobNo, string? JobDescripti
 /// <summary>A QERP_JobPlanningCostEstimate line (BC Job Planning Cost Estimate).</summary>
 public record D365JobCostEstimateLine(string JobNo, string JobTaskNo, int JobPlanningLineNo, int LineNo,
     string? Type, string? No, string? ResourceGroupNo, string? Description, decimal Quantity,
-    DateOnly? StartDate, DateOnly? EndDate)
+    DateOnly? StartDate, DateOnly? EndDate, decimal TotalCost = 0)
 {
     /// <summary>Stable key of the BC line — stored in MandayEntry.SourceRef.</summary>
     public string Key => $"{JobNo}|{JobTaskNo}|{JobPlanningLineNo}|{LineNo}";
@@ -333,7 +333,8 @@ public class D365BcClient(HttpClient http)
                         Description: FirstString(el, "Description"),
                         Quantity: FirstDecimal(el, "Quantity"),
                         StartDate: FirstDate(el, "Start_Date"),
-                        EndDate: FirstDate(el, "End_Date")));
+                        EndDate: FirstDate(el, "End_Date"),
+                        TotalCost: FirstDecimal(el, "Total_Cost")));
                 }
             }
             url = root.TryGetProperty("@odata.nextLink", out var next) && next.ValueKind == JsonValueKind.String

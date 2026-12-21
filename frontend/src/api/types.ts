@@ -650,3 +650,26 @@ export interface TaskSummary {
   totalAdjust: number;
   remaining: number; // (Budget + Adjust) - Actual
 }
+
+
+// ---- Resource Position Cost Rate (baht per manday per position) ----
+export interface PositionCostRate {
+  position: string; unitCostRate?: number | null; updatedAt?: string | null; updatedBy?: string | null;
+}
+
+// ---- Revenue Monthly: Calculate Allocate Manday to Est. Revenue (GET /revenue-monthly/{id}/allocate-manday) ----
+export interface RevenueAllocatePerson { resourceId: number; sharePct: number }
+export interface RevenueAllocateJob {
+  jobNo: string; jobName?: string | null; customer?: string | null; revenue?: number | null;
+  /** Imported % Act. Timesheet (Curr) and the hand-corrected % (= Est. Revenue). */
+  currentAct: number; targetAct: number; revenueGap: number;
+  /** BC Job Planning Cost Estimate total (Resource lines); null with costError when unavailable. */
+  estimateCost?: number | null; costError?: string | null;
+  projectId?: number | null; defaultPeople: RevenueAllocatePerson[];
+}
+export interface RevenueAllocateResource { resourceId: number; code: string; name: string; position?: string | null; isActive: boolean }
+export interface RevenueAllocateSource {
+  revenueMonthId: number; periodYear: number; periodMonth: number;
+  jobs: RevenueAllocateJob[]; resources: RevenueAllocateResource[]; rates: PositionCostRate[];
+}
+export interface TableExportColumn { header: string; kind: 'Text' | 'Date' | 'Quantity' | 'Money' | 'Manday'; sum?: boolean }

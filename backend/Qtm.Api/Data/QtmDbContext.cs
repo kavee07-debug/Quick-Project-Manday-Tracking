@@ -56,6 +56,7 @@ public class QtmDbContext(DbContextOptions<QtmDbContext> options, DbSettingsProv
     public DbSet<BillingMandayRate> BillingMandayRates => Set<BillingMandayRate>();
     public DbSet<PositionLevel> PositionLevels => Set<PositionLevel>();
     public DbSet<PositionLevelTarget> PositionLevelTargets => Set<PositionLevelTarget>();
+    public DbSet<PositionCostRate> PositionCostRates => Set<PositionCostRate>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -398,6 +399,15 @@ public class QtmDbContext(DbContextOptions<QtmDbContext> options, DbSettingsProv
             e.HasKey(x => x.Year);
             e.Property(x => x.Year).ValueGeneratedNever();
             e.Property(x => x.Rate).HasColumnType("decimal(18,2)");
+            e.Property(x => x.UpdatedBy).HasMaxLength(200);
+        });
+
+        b.Entity<PositionCostRate>(e =>
+        {
+            e.ToTable("PositionCostRate");
+            e.HasKey(x => x.Position);
+            e.Property(x => x.Position).HasMaxLength(10);
+            e.Property(x => x.UnitCostRate).HasColumnType("decimal(18,2)");
             e.Property(x => x.UpdatedBy).HasMaxLength(200);
         });
 
