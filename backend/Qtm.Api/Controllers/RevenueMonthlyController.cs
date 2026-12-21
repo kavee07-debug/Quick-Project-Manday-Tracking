@@ -708,6 +708,8 @@ public class RevenueMonthlyController(
             foreach (var snap in edited)
             {
                 if (token is null) { costs[snap.JobNo] = (null, tokenError); continue; }
+                // BC Job No. is at most 20 characters — a longer hand-keyed name cannot be a BC job.
+                if (snap.JobNo.Trim().Length > 20) { costs[snap.JobNo] = (null, "ไม่ใช่รหัส Job ใน BC"); continue; }
                 try
                 {
                     var lines = await bc.GetJobCostEstimateAsync(s!, token, snap.JobNo, ct);
@@ -779,12 +781,15 @@ public class RevenueMonthlyController(
             return BadRequest(new { message = "ต้นทุนประมาณการต้องไม่ติดลบ" });
         if (req.Jobs.SelectMany(j => j.People ?? []).Any(p => p.SharePct < 0 || p.SharePct > 100))
             return BadRequest(new { message = "สัดส่วนต้องอยู่ระหว่าง 0–100%" });
+        if (req.Jobs.SelectMany(j => j.People ?? []).Any(p => p.Manday is decimal md && (md < 0 || md > 9999)))
+            return BadRequest(new { message = "Manday ต้องอยู่ระหว่าง 0–9,999" });
         var ids = req.Jobs.SelectMany(j => j.People ?? []).Select(p => p.ResourceId).Distinct().ToList();
         if (ids.Count > 0 && await db.Resources.CountAsync(r => ids.Contains(r.ResourceId)) != ids.Count)
             return BadRequest(new { message = "มี Resource ที่ไม่พบในระบบ" });
 
         var jobs = req.Jobs.Select(j => new RevenueAllocatePlanJob(j.JobNo.Trim(), j.Included,
-            (j.People ?? []).Select(p => p with { SharePct = Math.Round(p.SharePct, 2, MidpointRounding.AwayFromZero) }).ToArray(),
+            (j.People ?? []).Select(p => p with { SharePct = Math.Round(p.SharePct, 2, MidpointRounding.AwayFromZero),
+                Manday = p.Manday is decimal md ? Math.Round(md, 3, MidpointRounding.AwayFromZero) : null }).ToArray(),
             j.EstimateCost is decimal c && c > 0 ? Math.Round(c, 2, MidpointRounding.AwayFromZero) : null)).ToArray();
         var row = await db.RevenueAllocatePlans.FindAsync(id);
         if (row is null) { row = new RevenueAllocatePlan { RevenueMonthId = id }; db.RevenueAllocatePlans.Add(row); }

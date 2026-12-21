@@ -36,6 +36,7 @@ export interface PersonCalc {
   cost: number;
   manday: number | null;          // null = no position / no rate
   problem?: string;
+  typed?: boolean;                // Manday typed in by the user (not worked out from %)
 }
 
 export interface JobCalc {
@@ -90,16 +91,25 @@ export function calculate(
     const people = (peopleByJob[job.jobNo] ?? []).map((p): PersonCalc => {
       const r = resById.get(p.resourceId);
       const rate = r?.position ? rateByPosition[r.position] ?? null : null;
-      const cost = costGap != null ? round2(costGap * p.sharePct / 100) : 0;
+      let cost = costGap != null ? round2(costGap * p.sharePct / 100) : 0;
       let manday: number | null = null, problem: string | undefined;
+      const typed = p.manday != null;
       if (!r?.position) problem = 'Resource ไม่มี Position';
       else if (!rate || rate <= 0) problem = `ยังไม่ได้ตั้ง Unit Cost Rate ของ ${r.position}`;
+      else if (typed) { manday = p.manday!; cost = round2(manday * rate); }   // typed in: used as is
       else manday = cost > 0 ? Math.ceil(cost / rate / HOUR_MD - EPS) * HOUR_MD : 0;
-      return { resourceId: p.resourceId, name: r?.name ?? `#${p.resourceId}`, position: r?.position, rate, sharePct: p.sharePct, cost, manday, problem };
+      // A typed-in Manday shows the share of the job's cost it actually covers.
+      const sharePct = typed && rate && costGap ? round2(cost / costGap * 100) : p.sharePct;
+      return { resourceId: p.resourceId, name: r?.name ?? `#${p.resourceId}`, position: r?.position, rate, sharePct, cost, manday, problem, typed };
     });
     const shareTotal = round2(people.reduce((s, p) => s + p.sharePct, 0));
     if (people.length === 0) w.push('ยังไม่ได้เลือกผู้รับผิดชอบ');
-    else if (Math.abs(shareTotal - 100) > 0.001) w.push(`สัดส่วนรวม ${shareTotal}% (ต้องเท่ากับ 100%)`);
+    else if (people.some((p) => p.typed) && costGap != null) {
+      // With typed-in Mandays the % rarely adds to exactly 100 — what matters is the cost they cover.
+      // cost of the mandays actually planned (MD × rate) — not the %-based figure, which carries rounding.
+      const covered = round2(people.reduce((s, p) => s + (p.manday != null && p.rate ? p.manday * p.rate : 0), 0));
+      if (covered < costGap - 0.01) w.push(`ต้นทุนรวม ${covered.toLocaleString()} ยังไม่ถึงยอดที่ต้องลง ${costGap.toLocaleString()} (ขาด ${round2(costGap - covered).toLocaleString()})`);
+    } else if (Math.abs(shareTotal - 100) > 0.001) w.push(`สัดส่วนรวม ${shareTotal}% (ต้องเท่ากับ 100%)`);
     for (const p of people) if (p.problem) w.push(`${p.name}: ${p.problem}`);
     const mandayTotal = round3(people.reduce((s, p) => s + (p.manday ?? 0), 0));
     return { job, costGap, shareTotal, people, mandayTotal, warnings: w };
@@ -172,21 +182,44 @@ function spread(ids: number[], weights: number[], total: number): number[] {
   return out;
 }
 
-/** Removes person index; their % goes to the others in proportion to what they already have. */
-export function removeAndRebalance(list: RevenueAllocatePerson[], index: number): RevenueAllocatePerson[] {
-  const rest = list.filter((_, i) => i !== index);
-  const shares = spread(rest.map((p) => p.resourceId), rest.map((p) => p.sharePct), 100);
-  return rest.map((p, i) => ({ ...p, sharePct: shares[i] }));
-}
-
-/** Sets person index to alue %; the others share the remaining 100 − value in their current proportion. */
-export function setShareAndRebalance(list: RevenueAllocatePerson[], index: number, value: number): RevenueAllocatePerson[] {
-  const v = Math.min(100, Math.max(0, round2(value)));
-  if (list.length === 1) return [{ ...list[0], sharePct: v }];
-  const others = list.map((p, i) => ({ p, i })).filter((x) => x.i !== index);
-  const shares = spread(others.map((x) => x.p.resourceId), others.map((x) => x.p.sharePct), round2(100 - v));
+/**
+ * Re-spreads the job's % so it adds up to 100 again: person `keep` (the one just edited; -1 = none)
+ * and everyone with a typed-in Manday stay as they are; the remaining % goes to the other people in
+ * proportion to what they already have (equally when they all have 0).
+ */
+export function rebalanceOthers(list: RevenueAllocatePerson[], keep: number): RevenueAllocatePerson[] {
+  const fixed = (p: RevenueAllocatePerson, i: number) => i === keep || p.manday != null;
+  const free = list.map((p, i) => ({ p, i })).filter((x) => !fixed(x.p, x.i));
+  if (free.length === 0) return list;
+  const taken = list.reduce((s, p, i) => s + (fixed(p, i) ? p.sharePct : 0), 0);
+  const shares = spread(free.map((x) => x.p.resourceId), free.map((x) => x.p.sharePct), Math.max(0, round2(100 - taken)));
   const next = list.map((p) => ({ ...p }));
-  next[index].sharePct = v;
-  others.forEach((x, k) => { next[x.i].sharePct = shares[k]; });
+  free.forEach((x, k) => { next[x.i].sharePct = shares[k]; });
   return next;
 }
+
+/** Sets person `index` to `value` % (dropping any typed-in Manday); `rebalance` re-spreads the others. */
+export function setShare(list: RevenueAllocatePerson[], index: number, value: number, rebalance: boolean): RevenueAllocatePerson[] {
+  const v = Math.min(100, Math.max(0, round2(value)));
+  const next = list.map((p, i) => (i === index ? { ...p, sharePct: v, manday: null } : p));
+  return rebalance ? rebalanceOthers(next, index) : next;
+}
+
+/**
+ * Types in person `index`'s Manday: it is used as is (no rounding to the hour) and their % becomes the
+ * equivalent share of the job's cost (`share`, worked out by the caller from rate and cost to book).
+ */
+export function setManday(list: RevenueAllocatePerson[], index: number, manday: number, share: number, rebalance: boolean): RevenueAllocatePerson[] {
+  const next = list.map((p, i) => (i === index ? { ...p, manday: round3(Math.max(0, manday)), sharePct: round2(Math.max(0, share)) } : p));
+  return rebalance ? rebalanceOthers(next, index) : next;
+}
+
+/** Removes person `index`; `rebalance` gives their % to the others (typed-in Mandays stay). */
+export function removePerson(list: RevenueAllocatePerson[], index: number, rebalance: boolean): RevenueAllocatePerson[] {
+  const rest = list.filter((_, i) => i !== index);
+  return rebalance ? rebalanceOthers(rest, -1) : rest;
+}
+
+// Kept for callers/tests written against the first version: always rebalance.
+export const removeAndRebalance = (list: RevenueAllocatePerson[], index: number) => removePerson(list, index, true);
+export const setShareAndRebalance = (list: RevenueAllocatePerson[], index: number, value: number) => setShare(list, index, value, true);

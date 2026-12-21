@@ -111,3 +111,5 @@
 .ralloc__free { color: var(--color-success); }
 .ralloc__costerr { display: block; font-size: var(--font-size-sm); }
 .ralloc__cost { width: 100%; margin-top: 2px; text-align: right; }
+.ralloc__md { width: 90px; text-align: right; font-weight: var(--font-weight-bold); }
+.ralloc__md--typed { background: color-mix(in srgb, var(--color-warning) 14%, transparent); border-color: var(--color-warning); }

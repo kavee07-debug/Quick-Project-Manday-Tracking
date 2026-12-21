@@ -284,7 +284,8 @@ public record PositionCostRateUpsert(decimal UnitCostRate);
 // ---- Revenue Monthly: Calculate Allocate Manday to Est. Revenue ----
 // Jobs whose % Act. was corrected by hand above the imported %: the cost still to book is
 // (TargetAct − CurrentAct)% × EstimateCost (BC Job Planning Cost Estimate, Resource lines).
-public record RevenueAllocatePerson(int ResourceId, decimal SharePct);
+// Manday: typed in on screen (used as is); null = worked out from SharePct.
+public record RevenueAllocatePerson(int ResourceId, decimal SharePct, decimal? Manday = null);
 public record RevenueAllocateJob(string JobNo, string? JobName, string? Customer, decimal? Revenue,
     decimal CurrentAct, decimal TargetAct, decimal RevenueGap, decimal? EstimateCost, string? CostError,
     int? ProjectId, RevenueAllocatePerson[] DefaultPeople, bool IsManual = false);

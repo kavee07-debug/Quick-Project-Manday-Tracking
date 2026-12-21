@@ -6,7 +6,7 @@ import { useAuth } from '../auth/AuthContext';
 import { RefreshButton } from '../components/RefreshButton';
 import { PositionBadge } from '../components/PositionBadge';
 import { money, periodLabel } from './RevenueMonthlyListPage';
-import { calculate, equalShares, removeAndRebalance, round2, setShareAndRebalance } from './allocateManday';
+import { calculate, equalShares, removePerson, round2, setManday, setShare } from './allocateManday';
 import { askConfirm } from '../components/ConfirmDialog';
 import './RevenueAllocatePage.scss';
 
@@ -31,18 +31,20 @@ const planKey = (start: string, end: string, included: Record<string, boolean>, 
     Object.entries(costs).filter(([, v]) => v != null).sort()]);
 
 /** % input that commits on blur / Enter, so the others are rebalanced once — not on every keystroke. */
-function ShareInput({ value, onCommit }: { value: number; onCommit: (v: number) => void }) {
+function ShareInput({ value, onCommit, max = 100, className = 'ralloc__pct', title }: {
+  value: number; onCommit: (v: number) => void; max?: number; className?: string; title?: string;
+}) {
   const [text, setText] = useState(String(value));
   useEffect(() => { setText(String(value)); }, [value]);
   const commit = () => {
     const v = Number(text.replace(/,/g, ''));
-    if (Number.isNaN(v) || v < 0 || v > 100) { setText(String(value)); return; }
+    if (Number.isNaN(v) || v < 0 || v > max) { setText(String(value)); return; }
     if (v !== value) onCommit(v);
   };
   return (
-    <input className="input ralloc__pct" inputMode="decimal" value={text}
+    <input className={`input ${className}`} inputMode="decimal" value={text} title={title}
       onChange={(e) => setText(e.target.value)} onBlur={commit}
-      onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
+      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); (e.target as HTMLInputElement).blur(); } }} />
   );
 }
 
@@ -60,7 +62,7 @@ function CostInput({ value, onCommit }: { value: number | null; onCommit: (v: nu
   return (
     <input className="input ralloc__cost" inputMode="decimal" placeholder="ต้นทุน (บาท)" value={text}
       onChange={(e) => setText(e.target.value)} onBlur={commit}
-      onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
+      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); (e.target as HTMLInputElement).blur(); } }} />
   );
 }
 
@@ -146,6 +148,25 @@ export default function RevenueAllocatePage() {
     : 0);
 
   const setJobPeople = (jobNo: string, list: RevenueAllocatePerson[]) => setPeople((p) => ({ ...p, [jobNo]: list }));
+  // After an edit: ask whether the other people's % should be re-spread to total 100 again —
+  // only when someone can absorb it (people with a typed-in Manday are never changed).
+  async function askRebalance(list: RevenueAllocatePerson[], edited: number) {
+    if (!list.some((p, k) => k !== edited && p.manday == null)) return false;
+    return askConfirm('ต้องการ Allocate % ใหม่ให้คนอื่นใน Job นี้ไหม?\n(ปรับให้รวมเป็น 100% ตามสัดส่วนเดิม — คนที่กรอก Manday เองจะไม่ถูกปรับ)',
+      { title: 'Allocate % ใหม่?', okLabel: 'Allocate ใหม่', cancelLabel: 'ไม่ต้อง', tone: 'question' });
+  }
+  async function onShare(jobNo: string, list: RevenueAllocatePerson[], i: number, v: number) {
+    setJobPeople(jobNo, setShare(list, i, v, await askRebalance(list, i)));
+  }
+  async function onManday(jobNo: string, list: RevenueAllocatePerson[], i: number, v: number, rate: number, costGap: number) {
+    const share = rate > 0 && costGap > 0 ? (v * rate) / costGap * 100 : 0;
+    setJobPeople(jobNo, setManday(list, i, v, share, await askRebalance(list, i)));
+  }
+  async function onRemove(jobNo: string, list: RevenueAllocatePerson[], i: number) {
+    const rest = list.filter((_, k) => k !== i);
+    setJobPeople(jobNo, removePerson(list, i, rest.length > 0 && await askRebalance(rest, -1)));
+  }
+
   const dirty = !!src && planKey(start, end, included, people, costOverride) !== savedKey;
 
   async function savePlan() {
@@ -343,14 +364,21 @@ export default function RevenueAllocatePage() {
                           <td><PositionBadge position={calc?.position} /></td>
                           <td className="num">{calc?.rate != null ? money(calc.rate) : <span className="error-text">{calc?.problem ?? '—'}</span>}</td>
                           <td className="num">
-                            <ShareInput value={p.sharePct}
-                              onCommit={(v) => setJobPeople(job.jobNo, setShareAndRebalance(list, i, v))} />
+                            <ShareInput value={calc?.sharePct ?? p.sharePct}
+                              onCommit={(v) => onShare(job.jobNo, list, i, v)} />
                           </td>
                           <td className="num">{calc ? money(calc.cost) : '—'}</td>
-                          <td className="num"><b>{md(calc?.manday)}</b></td>
                           <td className="num">
-                            <button className="btn btn--sm btn--danger" title="เอาออก — สัดส่วนของคนนี้จะถูกเกลี่ยให้คนที่เหลือ"
-                              onClick={() => setJobPeople(job.jobNo, removeAndRebalance(list, i))}>✕</button>
+                            {calc?.manday != null && jc?.costGap ? (
+                              <ShareInput value={calc.manday} max={9999}
+                                className={`ralloc__md${calc.typed ? ' ralloc__md--typed' : ''}`}
+                                title={calc.typed ? 'Manday ที่กรอกเอง — ใช้ตามนี้ (แก้ % เพื่อกลับไปคำนวณจาก %)' : 'กรอก Manday เองได้ — ระบบจะคำนวณ % ให้'}
+                                onCommit={(v) => onManday(job.jobNo, list, i, v, calc.rate ?? 0, jc.costGap ?? 0)} />
+                            ) : <b>{md(calc?.manday)}</b>}
+                          </td>
+                          <td className="num">
+                            <button className="btn btn--sm btn--danger" title="เอาออก — เลือกได้ว่าจะเกลี่ยสัดส่วนให้คนที่เหลือหรือไม่"
+                              onClick={() => onRemove(job.jobNo, list, i)}>✕</button>
                           </td>
                         </tr>
                       );

@@ -658,7 +658,11 @@ export interface PositionCostRate {
 }
 
 // ---- Revenue Monthly: Calculate Allocate Manday to Est. Revenue (GET /revenue-monthly/{id}/allocate-manday) ----
-export interface RevenueAllocatePerson { resourceId: number; sharePct: number }
+export interface RevenueAllocatePerson {
+  resourceId: number; sharePct: number;
+  /** Manday typed in by the user — used as is; sharePct then holds the share of the cost it covers. */
+  manday?: number | null;
+}
 export interface RevenueAllocateJob {
   jobNo: string; jobName?: string | null; customer?: string | null; revenue?: number | null;
   /** Imported % Act. Timesheet (Curr) and the hand-corrected % (= Est. Revenue). */
