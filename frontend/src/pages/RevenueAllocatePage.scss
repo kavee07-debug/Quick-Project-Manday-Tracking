@@ -97,3 +97,14 @@
 .ralloc__saved { margin: 0; }
 .ralloc__dirty { color: var(--color-warning); }
 
+// Job column of the day plan: code + name, the name cut with … to keep the grid compact.
+.ralloc__jobcell { max-width: 280px; white-space: nowrap; }
+.ralloc__jobno { font-weight: var(--font-weight-medium); }
+.ralloc__jobname {
+  display: block;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted, #6b7280);
+}

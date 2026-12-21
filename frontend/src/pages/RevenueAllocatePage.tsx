@@ -356,7 +356,10 @@ export default function RevenueAllocatePage() {
                     <Fragment key={`${r.resourceId}-${r.jobNo}`}>
                       <tr className={firstOfPerson ? 'ralloc__first' : undefined}>
                         <td className="ralloc__sticky">{firstOfPerson && <><b>{r.name}</b> <PositionBadge position={r.position} /></>}</td>
-                        <td className="nowrap" title={r.jobName ?? undefined}>{r.jobNo}</td>
+                        <td className="ralloc__jobcell" title={r.jobName ? `${r.jobNo} — ${r.jobName}` : undefined}>
+                          <span className="ralloc__jobno">{r.jobNo}</span>
+                          {r.jobName && <span className="ralloc__jobname">{r.jobName}</span>}
+                        </td>
                         <td className="num"><b>{md(r.manday)}</b></td>
                         {result.days.map((d) => (
                           <td key={d} className={`num ralloc__cell${r.perDay[d] ? ' ralloc__cell--on' : ''}`}>{r.perDay[d] ? md(r.perDay[d]) : ''}</td>
